@@ -13,7 +13,17 @@
   <main class="page">
     <header class="mast">
       <div class="brand"><span class="mark" aria-hidden="true">✣</span> All Through</div>
-      <span class="save" id="save-status">Progress saved on this device</span>
+      <div class="mast-tools">
+        <label class="motion-setting" for="motion">
+          <span>Motion</span>
+          <select id="motion">
+            <option value="device">Device setting</option>
+            <option value="reduced">Reduced motion</option>
+            <option value="full">Full motion</option>
+          </select>
+        </label>
+        <span class="save" id="save-status">Progress saved on this device</span>
+      </div>
     </header>
     <section class="population" aria-labelledby="total">
       <div>

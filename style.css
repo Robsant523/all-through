@@ -24,6 +24,10 @@ button:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
 .mark { display: grid; place-items: center; width: 29px; height: 29px; font-size: 1.3rem; color: var(--yellow); background: var(--ink); border-radius: 50%; }
 .mono, .save { font: 700 .76rem/1.3 var(--mono); text-transform: uppercase; letter-spacing: .055em; }
 .save { color: var(--muted); text-align: right; }
+.mast-tools { display: flex; align-items: center; gap: 14px; }
+.motion-setting { display: flex; align-items: center; gap: 5px; font: 700 .77rem var(--mono); }
+.motion-setting select { min-height: 40px; border: 1px solid var(--ink); padding: 4px 5px; background: var(--surface); color: var(--ink); font: 700 .875rem var(--mono); }
+.motion-setting select:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
 .population { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px 10px; margin: 26px 0 24px; }
 .population h1 { font: 900 clamp(2.75rem, 9.5vw, 7rem)/.94 "Arial", sans-serif; letter-spacing: -.075em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin: 4px 0 0; }
 .global { display: grid; gap: 4px; justify-items: end; }
@@ -100,7 +104,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7p
 }
 @media (max-width: 490px) {
   .page { width: calc(100% - 20px); }
-  .mast { min-height: 49px; }
+  .mast { min-height: 49px; padding: 5px 0; }
+  .mast-tools { flex-direction: column; align-items: flex-end; gap: 4px; }
   .brand { font-size: 1.12rem; white-space: nowrap; }
   .save { font-size: .63rem; }
   .population { margin: 15px 0 12px; grid-template-columns: minmax(0, 1fr); gap: 7px; }
@@ -118,4 +123,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7p
   #upgrades { grid-template-columns: minmax(0, 1fr); }
   .upgrade:nth-child(odd) { border-right: 0; }
   .intake { padding: 10px 9px; }
+}
+@media (max-width: 360px) {
+  .motion-setting select { font-size: .75rem; }
+  .motion-setting { font-size: .69rem; }
 }

@@ -11,6 +11,18 @@ const PAPER = '#f5f3e9';
 const RULE = '#afafa2';
 const STRIPE = '#e7e6db';
 const SIGNAL = '#f0cc49';
+const STILL_ANGLE = Math.PI / 8;
+const STILL_QUEUE = Array.from({ length: 42 }, (_, index) => {
+  const column = Math.floor(index / 7);
+  const row = index % 7;
+  return {
+    x: 83 + column * 26 + (index * 29) % 11 - 5,
+    y: CENTER.y + (row - 3) * (20 - column) + (index * 19) % 13 - 6,
+    facing: ((index * 11) % 7 - 3) * 0.085,
+    size: 4.2 + (index % 5) * 0.18,
+    shade: [INK, SOFT_INK, '#4a4d42'][index % 3],
+  };
+});
 
 function segment(ctx, x1, y1, x2, y2, color, width = 1) {
   ctx.beginPath();
@@ -113,9 +125,8 @@ function makeFloor() {
   return floor;
 }
 
-function drawChamber(ctx, radius, state, moving) {
+function drawChamber(ctx, radius, rotor, moving) {
   const { x, y } = CENTER;
-  const rotor = state.angle;
 
   segment(ctx, x, 99, x, y - radius - 4, INK, 3);
   segment(ctx, x, y + radius + 4, x, 420, INK, 3);
@@ -163,13 +174,14 @@ function drawVanes(ctx, radius, angle) {
   circle(ctx, pin.x, pin.y, 2.8, SIGNAL);
 }
 
-function drawStatus(ctx, isMoving, isFinished) {
+function drawStatus(ctx, isMoving, isFinished, reducedMotion) {
   ctx.fillStyle = isMoving || isFinished ? INK : PAPER;
   ctx.fillRect(324, 441, 152, 31);
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1;
   ctx.strokeRect(324, 441, 152, 31);
-  const text = isFinished ? 'GOAL REACHED' : isMoving ? 'IN MOTION' : 'AT REST';
+  const activity = isMoving ? 'IN MOTION' : 'AT REST';
+  const text = isFinished ? 'GOAL REACHED' : reducedMotion ? 'MOTION REDUCED' : activity;
   const textColor = isMoving || isFinished ? SIGNAL : INK;
   label(ctx, text, CENTER.x, 461, 15, textColor, 'center');
 }
@@ -183,21 +195,28 @@ export function createDoorView(canvas) {
     new ResizeObserver(([entry]) => { bounds = entry.contentRect; }).observe(canvas);
   }
   let lastStillFrame;
+  let wasReduced = false;
 
-  function draw(state, stats, dt = 0) {
+  function draw(state, stats, dt = 0, reducedMotion = false) {
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
     const width = Math.max(1, Math.round(bounds.width * dpr));
     const height = Math.max(1, Math.round(bounds.height * dpr));
-    const moving = Math.abs(state.speed) > 0.08 && !state.finished;
+    const angle = reducedMotion ? STILL_ANGLE : state.angle;
+    const moving = !reducedMotion && Math.abs(state.speed) > 0.08 && !state.finished;
     const radius = 120 + state.tier * 4.5;
-    const crowdScale = Math.log10(1 + stats.capacity);
-    const arrivalScale = Math.log10(1 + stats.arrivalRate);
-    const count = Math.min(176, 28 + Math.round(state.tier * 13 + arrivalScale * 6 + crowdScale * 5));
-    const crowdMoved = crowd.update({ angle: state.angle, radius, dt, count, finished: state.finished });
+    let crowdMoved = false;
+    if (!reducedMotion) {
+      const crowdScale = Math.log10(1 + stats.capacity);
+      const arrivalScale = Math.log10(1 + stats.arrivalRate);
+      const count = Math.min(176, 28 + Math.round(state.tier * 13 + arrivalScale * 6 + crowdScale * 5));
+      // Rebase collision detection after any rotation that happened off screen.
+      crowdMoved = crowd.update({ angle, radius, dt: wasReduced ? 0 : dt, count, finished: state.finished });
+    }
+    wasReduced = reducedMotion;
 
     // Canvas state is stable once the rotor and crowd have both settled.
     const stillFrame = !moving && crowdMoved === false
-      ? [width, height, state.angle, radius, state.finished].join(':')
+      ? [width, height, angle, radius, state.finished, reducedMotion].join(':')
       : null;
     if (stillFrame && lastStillFrame === stillFrame) return;
     lastStillFrame = stillFrame;
@@ -211,12 +230,15 @@ export function createDoorView(canvas) {
     ctx.setTransform(scale, 0, 0, scale, (width - WIDTH * scale) / 2, (height - HEIGHT * scale) / 2);
     ctx.drawImage(floor, 0, 0, WIDTH, HEIGHT);
 
-    drawChamber(ctx, radius, state, moving);
-    for (const pedestrian of crowd.people) {
-      person(ctx, pedestrian.x, pedestrian.y, pedestrian.facing, pedestrian.size, pedestrian.shade);
+    drawChamber(ctx, radius, angle, moving);
+    if (!state.finished) {
+      const people = reducedMotion ? STILL_QUEUE : crowd.people;
+      for (const pedestrian of people) {
+        person(ctx, pedestrian.x, pedestrian.y, pedestrian.facing, pedestrian.size, pedestrian.shade);
+      }
     }
-    drawVanes(ctx, radius, state.angle);
-    drawStatus(ctx, moving, state.finished);
+    drawVanes(ctx, radius, angle);
+    drawStatus(ctx, moving, state.finished, reducedMotion);
   }
 
   return { draw };

@@ -9,6 +9,11 @@ const canvas = get('door');
 const pushButton = get('push');
 const view = createDoorView(canvas);
 const storageKey = 'all-through-save-v1';
+const motionKey = 'all-through-motion-v1';
+const motionSelect = get('motion');
+const deviceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let motionMode = readMotionMode();
+let reducedMotion = prefersReducedMotion();
 const whole = new Intl.NumberFormat('en-US');
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const precise = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
@@ -38,6 +43,31 @@ function readSave() {
   } catch {
     return null;
   }
+}
+
+function readMotionMode() {
+  try {
+    const savedMode = localStorage.getItem(motionKey);
+    return savedMode === 'reduced' || savedMode === 'full' ? savedMode : 'device';
+  } catch {
+    return 'device';
+  }
+}
+
+function prefersReducedMotion() {
+  return motionMode === 'reduced' || (motionMode === 'device' && deviceMotion.matches);
+}
+
+function applyMotionMode() {
+  motionSelect.value = motionMode;
+  const next = prefersReducedMotion();
+  if (next === reducedMotion) return;
+  reducedMotion = next;
+  burstCount = 0;
+  burstUntil = 0;
+  burstWindow = 0;
+  renderInterface(performance.now());
+  view.draw(state, getStats(state), 0, reducedMotion);
 }
 
 function save() {
@@ -154,6 +184,7 @@ function renderInterface(now) {
   get('done').hidden = !state.finished;
   pushButton.disabled = state.finished;
   updateText(get('controls-hint'), state.finished ? 'The door is closed. Everyone is inside.' :
+    reducedMotion ? 'The view is still. Tap, drag clockwise, or hold Space to push.' :
     'Tap to push or drag the door clockwise. Hold Space to keep pushing.');
 
   for (const { button, level, upgrade } of upgradeRows) {
@@ -192,7 +223,7 @@ function renderInterface(now) {
     button.title = label;
   }
   const burst = get('admit-burst');
-  burst.hidden = state.finished || burstCount === 0 || now > burstUntil;
+  burst.hidden = reducedMotion || state.finished || burstCount === 0 || now > burstUntil;
   if (!burst.hidden) updateText(burst, '+' + formatShort(burstCount) + ' admitted');
 }
 
@@ -208,7 +239,7 @@ function frame(now) {
   const priorAngle = state.angle;
   const added = tick(state, dt);
   if (state.angle !== priorAngle || added) dirty = true;
-  if (added) {
+  if (added && !reducedMotion) {
     if (now > burstWindow) {
       burstCount = 0;
       burstWindow = now + 850;
@@ -222,11 +253,11 @@ function frame(now) {
     save();
   }
   if (dirty && (now - lastSave >= 3500 || state.finished)) save();
-  if (now - lastPaint >= 100) {
+  if (now - lastPaint >= (reducedMotion ? 400 : 100)) {
     renderInterface(now);
     lastPaint = now;
   }
-  view.draw(state, getStats(state), dt);
+  view.draw(state, getStats(state), dt, reducedMotion);
   raf = requestAnimationFrame(frame);
 }
 
@@ -313,7 +344,23 @@ if (offline) {
   showNotice('The motor admitted ' + whole.format(offline) + ' people while you were away.');
   save();
 }
+motionSelect.value = motionMode;
+motionSelect.addEventListener('change', () => {
+  motionMode = motionSelect.value;
+  try {
+    localStorage.setItem(motionKey, motionMode);
+  } catch {
+    // The preference still applies for this visit.
+  }
+  applyMotionMode();
+});
+deviceMotion.addEventListener('change', applyMotionMode);
+window.addEventListener('storage', (event) => {
+  if (event.key !== motionKey) return;
+  motionMode = readMotionMode();
+  applyMotionMode();
+});
 renderInterface(performance.now());
-view.draw(state, getStats(state), 0);
+view.draw(state, getStats(state), 0, reducedMotion);
 if (document.hidden) pause();
 else raf = requestAnimationFrame(frame);
