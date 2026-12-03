@@ -191,7 +191,8 @@ export function createDoorView(canvas) {
     const moving = Math.abs(state.speed) > 0.08 && !state.finished;
     const radius = 120 + state.tier * 4.5;
     const crowdScale = Math.log10(1 + stats.capacity);
-    const count = Math.min(176, 33 + Math.round(state.tier * 13 + (state.transport ?? 0) * 14 + crowdScale * 5));
+    const arrivalScale = Math.log10(1 + stats.arrivalRate);
+    const count = Math.min(176, 28 + Math.round(state.tier * 13 + arrivalScale * 6 + crowdScale * 5));
     const crowdMoved = crowd.update({ angle: state.angle, radius, dt, count, finished: state.finished });
 
     // Canvas state is stable once the rotor and crowd have both settled.

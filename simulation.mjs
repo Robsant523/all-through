@@ -58,11 +58,59 @@ export const UPGRADES = [
 ];
 
 export const TRANSPORT = [
-  { id: 'walk-ins', name: 'Walk-ins', description: 'People arrive on foot.', cost: 0, arrivalRate: 6 },
-  { id: 'buses', name: 'Buses', description: 'Shuttle in crowds from across town.', cost: 90, arrivalRate: 180 },
-  { id: 'trains', name: 'Trains', description: 'Bring in commuters from across the country.', cost: 22_000, arrivalRate: 12_000 },
-  { id: 'planes', name: 'Planes', description: 'Keep the entrance supplied from around the world.', cost: 2_400_000, arrivalRate: 25_000_000 },
-];
+  {
+    id: 'walk-ins',
+    name: 'Walk-ins',
+    description: 'People arrive on foot.',
+    levels: [
+      { cost: 0, arrivalRate: 6 },
+      { cost: 20, arrivalRate: 10 },
+      { cost: 75, arrivalRate: 16 },
+      { cost: 250, arrivalRate: 26 },
+      { cost: 825, arrivalRate: 42 },
+    ],
+  },
+  {
+    id: 'buses',
+    name: 'Buses',
+    description: 'Shuttle in crowds from across town.',
+    levels: [
+      { cost: 90, arrivalRate: 174 },
+      { cost: 400, arrivalRate: 320 },
+      { cost: 1_300, arrivalRate: 575 },
+      { cost: 4_000, arrivalRate: 900 },
+      { cost: 12_500, arrivalRate: 1_400 },
+    ],
+  },
+  {
+    id: 'trains',
+    name: 'Trains',
+    description: 'Bring in commuters from across the country.',
+    levels: [
+      { cost: 22_000, arrivalRate: 11_820 },
+      { cost: 120_000, arrivalRate: 24_500 },
+      { cost: 390_000, arrivalRate: 47_000 },
+      { cost: 1_200_000, arrivalRate: 88_000 },
+      { cost: 3_800_000, arrivalRate: 150_000 },
+    ],
+  },
+  {
+    id: 'planes',
+    name: 'Planes',
+    description: 'Keep the entrance supplied from around the world.',
+    levels: [
+      { cost: 2_400_000, arrivalRate: 24_988_000 },
+      { cost: 12_000_000, arrivalRate: 27_500_000 },
+      { cost: 60_000_000, arrivalRate: 30_000_000 },
+      { cost: 300_000_000, arrivalRate: 32_500_000 },
+      { cost: 1_500_000_000, arrivalRate: 34_700_000 },
+    ],
+  },
+].map((option) => ({
+  ...option,
+  ...option.levels[0],
+  maxLevel: option.levels.length,
+}));
 
 function finite(value, min, max) {
   return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
@@ -81,8 +129,17 @@ export function createGame(save = {}) {
   const upgrades = Object.fromEntries(UPGRADES.map(({ id, maxLevel }) => [
     id, Math.floor(finite(previous.upgrades?.[id], 0, maxLevel)),
   ]));
-  const transport = Math.floor(finite(previous.transport, 0, TRANSPORT.length - 1));
-  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, TRANSPORT[transport].arrivalRate * QUEUE_BUFFER_SECONDS);
+  const previousTransport = Math.floor(finite(previous.transport, 0, TRANSPORT.length - 1));
+  const transportLevels = {};
+  let transport = 0;
+  for (const [index, option] of TRANSPORT.entries()) {
+    const minimum = index <= previousTransport ? 1 : 0;
+    const savedLevel = previous.transportLevels?.[option.id] ?? minimum;
+    const level = index > transport + 1 ? 0 : Math.floor(finite(savedLevel, minimum, option.maxLevel));
+    transportLevels[option.id] = level;
+    if (level > 0) transport = index;
+  }
+  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, totalArrivalRate(transportLevels) * QUEUE_BUFFER_SECONDS);
 
   return {
     admitted,
@@ -92,6 +149,7 @@ export function createGame(save = {}) {
     speed: finished ? 0 : finite(previous.speed, 0, MAX_SPEED),
     upgrades,
     transport,
+    transportLevels,
     waiting,
     finished,
     tier: tierFor(admitted),
@@ -103,10 +161,16 @@ function compartmentCapacity(state) {
   return (2 + state.upgrades.chambers) * TIERS[state.tier].scale;
 }
 
+function totalArrivalRate(transportLevels) {
+  let rate = 0;
+  for (const { id, levels } of TRANSPORT) rate += levels[transportLevels[id] - 1]?.arrivalRate ?? 0;
+  return rate;
+}
+
 export function getStats(state) {
   const { motor, bearings, fare } = state.upgrades;
   const capacity = compartmentCapacity(state);
-  const arrivalRate = TRANSPORT[state.transport].arrivalRate;
+  const arrivalRate = totalArrivalRate(state.transportLevels);
   const cruise = motor === 0 ? 0 : 0.82 + (motor - 1) * 0.3;
 
   return {
@@ -137,11 +201,24 @@ export function buyUpgrade(state, id) {
   return true;
 }
 
+export function getTransportRate(state, id, level = state.transportLevels[id]) {
+  const option = TRANSPORT.find((item) => item.id === id);
+  return option?.levels[level - 1]?.arrivalRate ?? 0;
+}
+
+export function getTransportCost(state, id) {
+  const option = TRANSPORT.find((item) => item.id === id);
+  return option?.levels[state.transportLevels[id]]?.cost ?? Infinity;
+}
+
 export function buyTransport(state, id) {
-  const next = TRANSPORT[state.transport + 1];
-  if (state.finished || !next || next.id !== id || state.credits < next.cost) return false;
-  state.credits -= next.cost;
-  state.transport += 1;
+  const index = TRANSPORT.findIndex((item) => item.id === id);
+  if (state.finished || index < 0 || index > state.transport + 1) return false;
+  const cost = getTransportCost(state, id);
+  if (state.credits < cost) return false;
+  state.credits -= cost;
+  state.transportLevels[id] += 1;
+  state.transport = Math.max(state.transport, index);
   return true;
 }
 

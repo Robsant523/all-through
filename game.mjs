@@ -1,6 +1,6 @@
 import {
   GOAL, TIERS, TRANSPORT, UPGRADES, advanceOffline, buyTransport, buyUpgrade, createGame,
-  getCost, getStats, pushDoor, tick,
+  getCost, getStats, getTransportCost, getTransportRate, pushDoor, tick,
 } from './simulation.mjs';
 import { createDoorView } from './door-view.mjs';
 
@@ -42,10 +42,10 @@ function readSave() {
 
 function save() {
   try {
-    const { admitted, credits, turns, angle, upgrades, transport, waiting } = state;
+    const { admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting } = state;
     localStorage.setItem(storageKey, JSON.stringify({
       savedAt: Date.now(),
-      game: { admitted, credits, turns, angle, upgrades, transport, waiting },
+      game: { admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting },
     }));
     updateText(get('save-status'), 'Progress saved on this device');
   } catch {
@@ -109,7 +109,8 @@ const transportCards = TRANSPORT.map((option) => {
   name.textContent = option.name;
   const rate = document.createElement('p');
   rate.className = 'transport-card-rate';
-  rate.textContent = formatShort(option.arrivalRate) + ' arrivals/sec';
+  const level = document.createElement('p');
+  level.className = 'transport-card-level';
   const description = document.createElement('p');
   description.textContent = option.description;
   const button = document.createElement('button');
@@ -117,13 +118,13 @@ const transportCards = TRANSPORT.map((option) => {
   button.id = 'buy-' + option.id;
   button.addEventListener('click', () => {
     if (!buyTransport(state, option.id)) return;
-    showNotice(option.name + ' now bring people to the entrance.');
+    showNotice(option.name + ' upgraded to level ' + state.transportLevels[option.id] + '.');
     save();
     renderInterface(performance.now());
   });
-  card.append(name, rate, description, button);
+  card.append(name, level, rate, description, button);
   get('transport-options').append(card);
-  return { card, button, option };
+  return { card, button, level, rate, option };
 });
 
 function renderInterface(now) {
@@ -168,19 +169,25 @@ function renderInterface(now) {
     updateText(level, locked ? 'Unlocks at ' + whole.format(upgrade.unlockAt) + ' people' :
       'Level ' + state.upgrades[upgrade.id] + ' / ' + upgrade.maxLevel);
   }
-  for (const [index, { card, button, option }] of transportCards.entries()) {
-    const active = index === state.transport;
-    const unlocked = index < state.transport;
-    const next = index === state.transport + 1;
-    const cost = whole.format(option.cost) + ' credits';
-    const requirement = index > 0 ? TRANSPORT[index - 1].name : '';
-    card.dataset.active = String(active);
-    button.disabled = !next || state.finished || state.credits < option.cost;
-    const price = formatShort(option.cost);
-    updateText(button, active ? 'Active' : unlocked ? 'Unlocked' : next ? price : 'Locked · ' + price);
-    const label = active ? option.name + ' active' : unlocked ? option.name + ' unlocked' :
-      next ? 'Unlock ' + option.name + ' for ' + cost :
-        option.name + ' costs ' + cost + ' and requires ' + requirement;
+  for (const [index, { card, button, level, rate, option }] of transportCards.entries()) {
+    const current = state.transportLevels[option.id];
+    const blocked = index > state.transport + 1;
+    const maxed = current === option.maxLevel;
+    const cost = getTransportCost(state, option.id);
+    const currentRate = getTransportRate(state, option.id);
+    const nextRate = getTransportRate(state, option.id, current + 1);
+    const price = whole.format(cost) + ' credits';
+    card.dataset.unlocked = String(current > 0);
+    button.disabled = blocked || maxed || state.finished || state.credits < cost;
+    updateText(level, 'Level ' + current + ' / ' + option.maxLevel);
+    updateText(rate, current ? formatShort(currentRate) + ' arrivals/sec' :
+      formatShort(nextRate) + ' arrivals/sec at level 1');
+    updateText(button, maxed ? 'Max' : blocked ? 'Locked · ' + formatShort(cost) : formatShort(cost));
+    const effect = ' adds ' + whole.format(nextRate - currentRate) + ' arrivals per second';
+    const label = maxed ? option.name + ' fully upgraded' : blocked
+      ? option.name + ' costs ' + price + ' and requires ' + TRANSPORT[index - 1].name
+      : (current ? 'Upgrade ' + option.name + ' to level ' + (current + 1) : 'Unlock ' + option.name) +
+        ' for ' + price + '. Purchase' + effect + '.';
     button.setAttribute('aria-label', label);
     button.title = label;
   }
