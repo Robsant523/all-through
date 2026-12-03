@@ -189,7 +189,7 @@ function drawStatus(ctx, isMoving, isFinished, reducedMotion) {
 export function createDoorView(canvas) {
   const ctx = canvas.getContext('2d');
   const floor = makeFloor();
-  const crowd = createCrowd();
+  let crowd = createCrowd();
   let bounds = canvas.getBoundingClientRect();
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(([entry]) => { bounds = entry.contentRect; }).observe(canvas);
@@ -241,5 +241,11 @@ export function createDoorView(canvas) {
     drawStatus(ctx, moving, state.finished, reducedMotion);
   }
 
-  return { draw };
+  function reset() {
+    crowd = createCrowd();
+    lastStillFrame = undefined;
+    wasReduced = false;
+  }
+
+  return { draw, reset };
 }

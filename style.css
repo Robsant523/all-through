@@ -95,6 +95,44 @@ kbd { border: 1px solid currentColor; padding: 2px 4px; font: 700 .61rem var(--m
 .intake { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin-top: 16px; padding: 12px 13px; border: 1px solid var(--ink); background: var(--surface); }
 .intake .mono { color: var(--muted); margin-bottom: 3px; }
 .intake > p { color: var(--muted); text-align: right; font-size: .88rem; }
+.rebirth { margin-top: 16px; scroll-margin-top: 12px; border: 1px solid var(--ink); background: var(--surface); }
+.rebirth-head { align-items: center; padding-block: 12px; background: var(--ink); color: var(--surface); }
+.rebirth-head h2 { margin-bottom: 4px; font-size: 1.3rem; }
+.rebirth-head h2:focus-visible { outline: 2px dashed var(--yellow); outline-offset: 3px; }
+.rebirth-head p { margin: 0; color: var(--surface); font-size: .85rem; line-height: 1.35; }
+.rebirth-balance { flex: 0 0 auto; display: grid; justify-items: end; gap: 4px; text-align: right; color: var(--yellow); }
+.rebirth-balance strong { font: 700 1.45rem/1 var(--mono); }
+.rebirth-balance span { max-width: 11ch; font-size: .68rem; }
+.rebirth-active { padding: 11px 13px; border-bottom: 1px solid var(--ink); background: #f0cc4929; }
+.rebirth-active h3 { margin-block: 3px; font-size: 1rem; }
+.rebirth-active p, .rebirth-actions p, .rebirth-notice { font-size: .85rem; color: var(--muted); line-height: 1.4; }
+.rebirth-shop > h3 { padding: 11px 13px; font-size: 1rem; }
+.rebirth-upgrades { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1px; border-block: 1px solid var(--rule); background: var(--rule); }
+.rebirth-upgrade { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; min-width: 0; padding: 11px 13px; background: var(--surface); }
+.rebirth-upgrade h3, .rebirth-card h3, .rebirth-card-name { margin-bottom: 4px; font-size: .98rem; }
+.rebirth-upgrade p, .rebirth-card p, .rebirth-card-description { color: var(--muted); font-size: .82rem; line-height: 1.35; }
+.rebirth-upgrade .level { margin-top: 5px; font: 700 .72rem var(--mono); }
+.rebirth-upgrade button { min-height: 42px; border: 1px solid var(--ink); padding: 5px 8px; background: var(--ink); color: var(--surface); font: 700 .75rem var(--mono); }
+.rebirth-upgrade button:hover:not(:disabled) { background: var(--yellow); color: var(--ink); }
+.rebirth-upgrade button:disabled, .rebirth-action:disabled { border-color: var(--rule); background: transparent; color: var(--muted); }
+.rebirth-offers > .section-head { min-height: 48px; padding-block: 12px; }
+.rebirth-offers { border-bottom: 1px solid var(--rule); }
+.rebirth-offers > .section-head h3 { font-size: 1rem; scroll-margin-top: 12px; }
+.rebirth-offers > .section-head h3:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
+.rebirth-offers > .section-head p { margin: 0; font: 700 .78rem/1.3 var(--mono); text-align: right; }
+.rebirth-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px; padding: 0 13px 12px; }
+.rebirth-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--rule); cursor: pointer; }
+.rebirth-card:hover, .rebirth-card:has(input:checked) { border-color: var(--ink); }
+.rebirth-card:has(input:checked) { background: #f0cc4955; }
+.rebirth-card:has(input:focus-visible) { outline: 2px dashed var(--ink); outline-offset: 2px; }
+.rebirth-card input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--ink); }
+.rebirth-card-name, .rebirth-card-description { display: block; }
+.rebirth-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border-top: 1px solid var(--rule); }
+.rebirth-action { min-height: 44px; padding: 6px 10px; border: 1px solid var(--ink); background: var(--yellow); font-weight: 800; }
+.rebirth-action:hover:not(:disabled) { background: #f6d969; }
+.rebirth-actions button { flex: 0 0 auto; }
+.done .rebirth-action { margin-top: 9px; }
+.rebirth-notice:not(:empty) { padding: 8px 13px; border-top: 1px solid var(--rule); }
 footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 13px 0; color: var(--muted); font-size: .78rem; }
 @media (max-width: 770px) {
   .page { width: calc(100% - 28px); }
@@ -123,6 +161,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7p
   #upgrades { grid-template-columns: minmax(0, 1fr); }
   .upgrade:nth-child(odd) { border-right: 0; }
   .intake { padding: 10px 9px; }
+  .rebirth-actions { align-items: flex-start; flex-direction: column; }
+  .done { padding: 8px; }
+  .done p:not(.mono) { font-size: .88rem; }
 }
 @media (max-width: 360px) {
   .motion-setting select { font-size: .75rem; }

@@ -1,6 +1,8 @@
 import {
-  GOAL, TIERS, TRANSPORT, UPGRADES, advanceOffline, buyTransport, buyUpgrade, createGame,
-  getCost, getStats, getTransportCost, getTransportRate, pushDoor, tick,
+  GOAL, REBIRTH_CARDS, REBIRTH_UPGRADES, TIERS, TRANSPORT, UPGRADES,
+  advanceOffline, buyRebirthUpgrade, buyTransport, buyUpgrade, createGame,
+  getCost, getRebirthCards, getRebirthReward, getRebirthUpgradeCost, getStats,
+  getTransportCost, getTransportRate, pushDoor, rebirth, tick,
 } from './simulation.mjs';
 import { createDoorView } from './door-view.mjs';
 
@@ -35,6 +37,8 @@ let shownTier = state.tier;
 let burstCount = 0;
 let burstUntil = 0;
 let burstWindow = 0;
+let selectedCard = null;
+let offeredFor = -1;
 
 function readSave() {
   try {
@@ -70,19 +74,33 @@ function applyMotionMode() {
   view.draw(state, getStats(state), 0, reducedMotion);
 }
 
+function newerRebirthIsSaved() {
+  return (readSave()?.game?.rebirthCount ?? 0) > state.rebirthCount;
+}
+
 function save() {
+  lastSave = performance.now();
+  dirty = false;
+  if (newerRebirthIsSaved()) {
+    updateText(get('save-status'), 'A newer run is saved. Reload to continue.');
+    return;
+  }
   try {
-    const { admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting } = state;
+    const {
+      admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting,
+      rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
+    } = state;
     localStorage.setItem(storageKey, JSON.stringify({
       savedAt: Date.now(),
-      game: { admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting },
+      game: {
+        admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting,
+        rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
+      },
     }));
     updateText(get('save-status'), 'Progress saved on this device');
   } catch {
     updateText(get('save-status'), 'Browser storage is unavailable');
   }
-  lastSave = performance.now();
-  dirty = false;
 }
 
 function updateText(element, text) {
@@ -157,6 +175,115 @@ const transportCards = TRANSPORT.map((option) => {
   return { card, button, level, rate, option };
 });
 
+const rebirthRows = REBIRTH_UPGRADES.map((upgrade) => {
+  const row = document.createElement('article');
+  row.className = 'rebirth-upgrade';
+  const details = document.createElement('div');
+  const name = document.createElement('h3');
+  name.textContent = upgrade.name;
+  const description = document.createElement('p');
+  description.textContent = upgrade.description;
+  const level = document.createElement('p');
+  level.className = 'level';
+  details.append(name, description, level);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.addEventListener('click', () => {
+    if (newerRebirthIsSaved()) {
+      updateText(get('rebirth-notice'), 'A newer run is saved. Reload to continue.');
+      return;
+    }
+    if (!buyRebirthUpgrade(state, upgrade.id)) return;
+    updateText(get('rebirth-notice'), upgrade.name + ' upgraded to level ' + state.rebirthUpgrades[upgrade.id] + '.');
+    save();
+    renderRebirth();
+  });
+  row.append(details, button);
+  get('rebirth-upgrades').append(row);
+  return { upgrade, level, button };
+});
+
+function makeRebirthCard(card) {
+  const label = document.createElement('label');
+  label.className = 'rebirth-card';
+  const choice = document.createElement('input');
+  choice.type = 'radio';
+  choice.name = 'rebirth-card';
+  choice.value = card.id;
+  choice.addEventListener('change', () => {
+    selectedCard = card.id;
+    get('rebirth-start').disabled = false;
+  });
+  const details = document.createElement('span');
+  const name = document.createElement('strong');
+  name.className = 'rebirth-card-name';
+  name.textContent = card.name;
+  const description = document.createElement('span');
+  description.className = 'rebirth-card-description';
+  description.textContent = card.description;
+  if (card.id === 'reinvestment') {
+    description.textContent += ' This run returns ' + whole.format(Math.floor(state.creditsSpent / 20)) + ' credits.';
+  }
+  details.append(name, description);
+  label.append(choice, details);
+  return label;
+}
+
+function renderRebirth() {
+  updateText(get('rebirth-points'), whole.format(state.rebirthPoints));
+  const activeCard = REBIRTH_CARDS.find((card) => card.id === state.rebirthCard);
+  get('rebirth-active').hidden = !activeCard;
+  if (activeCard) {
+    updateText(get('rebirth-active-name'), activeCard.name);
+    updateText(get('rebirth-active-desc'), activeCard.id === 'reinvestment'
+      ? 'You started this run with 5% of your previous run’s upgrade spending.'
+      : activeCard.description);
+  }
+  for (const { upgrade, level, button } of rebirthRows) {
+    const current = state.rebirthUpgrades[upgrade.id];
+    const cost = getRebirthUpgradeCost(state, upgrade.id);
+    const maxed = !Number.isFinite(cost);
+    button.disabled = maxed || state.rebirthPoints < cost;
+    updateText(level, 'Level ' + current + ' / ' + upgrade.maxLevel);
+    updateText(button, maxed ? 'Max' : whole.format(cost) + ' pts');
+    button.setAttribute('aria-label', maxed ? upgrade.name + ' fully upgraded' :
+      'Upgrade ' + upgrade.name + ' to level ' + (current + 1) + ' for ' + whole.format(cost) + ' rebirth points');
+  }
+  get('rebirth-offers').hidden = !state.finished;
+  if (state.finished && offeredFor !== state.rebirthCount) {
+    offeredFor = state.rebirthCount;
+    selectedCard = null;
+    get('rebirth-cards').replaceChildren(...getRebirthCards(state).map(makeRebirthCard));
+    updateText(get('rebirth-reward'), 'Earn ' + whole.format(getRebirthReward(state)) + ' rebirth points.');
+    get('rebirth-start').disabled = true;
+  }
+}
+
+function startRebirth() {
+  if (newerRebirthIsSaved()) {
+    updateText(get('rebirth-notice'), 'A newer run is saved. Reload to continue.');
+    return;
+  }
+  if (!selectedCard || !rebirth(state, selectedCard)) return;
+  selectedCard = null;
+  shownTier = state.tier;
+  lastFrame = 0;
+  hold = false;
+  drag = null;
+  burstCount = 0;
+  burstUntil = 0;
+  burstWindow = 0;
+  view.reset();
+  const card = REBIRTH_CARDS.find((item) => item.id === state.rebirthCard);
+  const started = 'Rebirth ' + state.rebirthCount + ' started with ' + card.name + '.';
+  updateText(get('rebirth-notice'), started);
+  showNotice(started);
+  save();
+  renderInterface(performance.now());
+  view.draw(state, getStats(state), 0, reducedMotion);
+  pushButton.focus();
+}
+
 function renderInterface(now) {
   const stats = getStats(state);
   const tier = TIERS[state.tier];
@@ -179,7 +306,8 @@ function renderInterface(now) {
   updateText(get('next-detail'), state.finished ? 'All 8 billion people admitted.' :
     next ? 'Reach ' + whole.format(next.threshold) + ' people to expand.' :
       whole.format(GOAL - state.admitted) + ' people still waiting.');
-  const defaultNotice = state.finished ? 'Intake complete.' : stats.motor > 0 ? tier.description : 'Unlock the Drive Motor for 36 credits.';
+  const defaultNotice = state.finished ? 'Intake complete.' : stats.motor > 0 ? tier.description :
+    'Unlock the Drive Motor for ' + whole.format(getCost(state, 'motor')) + ' credits.';
   updateText(get('notice'), now < noticeUntil ? notice : defaultNotice);
   get('done').hidden = !state.finished;
   pushButton.disabled = state.finished;
@@ -225,6 +353,7 @@ function renderInterface(now) {
   const burst = get('admit-burst');
   burst.hidden = reducedMotion || state.finished || burstCount === 0 || now > burstUntil;
   if (!burst.hidden) updateText(burst, '+' + formatShort(burstCount) + ' admitted');
+  renderRebirth();
 }
 
 function shove(strength = 1) {
@@ -269,6 +398,8 @@ function pointAroundHub(event) {
 }
 
 pushButton.addEventListener('click', () => shove());
+get('rebirth-open').addEventListener('click', () => get('rebirth-offers-title').focus());
+get('rebirth-start').addEventListener('click', startRebirth);
 document.addEventListener('keydown', (event) => {
   if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable]') && event.target !== pushButton) return;

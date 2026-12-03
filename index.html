@@ -52,6 +52,7 @@
             <p class="mono">Intake complete</p>
             <h2>Everyone made it.</h2>
             <p>All 8 billion people are through the door.</p>
+            <button type="button" id="rebirth-open" class="rebirth-action" aria-controls="rebirth-offers">View rebirth options</button>
           </div>
           <div id="admit-burst" class="admit-burst" aria-hidden="true" hidden></div>
         </div>
@@ -82,6 +83,40 @@
     <section class="intake" aria-label="Entrance milestones">
       <div><p class="mono">Next entrance</p><h2 id="next-name">District Concourse</h2></div>
       <p id="next-detail">Reach 150 people to expand the entrance.</p>
+    </section>
+
+    <section class="rebirth" id="rebirth" aria-labelledby="rebirth-title">
+      <header class="section-head rebirth-head">
+        <div>
+          <h2 id="rebirth-title" tabindex="-1">Rebirth</h2>
+          <p>Admit all 8 billion people to start a new run with bonuses.</p>
+        </div>
+        <div class="rebirth-balance">
+          <strong id="rebirth-points">0</strong>
+          <span class="mono">Rebirth points</span>
+        </div>
+      </header>
+      <div id="rebirth-active" class="rebirth-active" hidden>
+        <span class="mono">Current run bonus</span>
+        <h3 id="rebirth-active-name"></h3>
+        <p id="rebirth-active-desc"></p>
+      </div>
+      <section id="rebirth-offers" class="rebirth-offers" aria-labelledby="rebirth-offers-title" hidden>
+        <header class="section-head">
+          <h3 id="rebirth-offers-title" tabindex="-1">Choose a bonus for your next run</h3>
+          <p id="rebirth-reward"></p>
+        </header>
+        <div id="rebirth-cards" class="rebirth-cards" role="radiogroup" aria-labelledby="rebirth-offers-title"></div>
+        <div class="rebirth-actions">
+          <p>A new run resets your intake count, credits, and door and arrival upgrades. You keep your unspent rebirth points and permanent upgrade levels.</p>
+          <button type="button" id="rebirth-start" class="rebirth-action" disabled>Begin rebirth</button>
+        </div>
+      </section>
+      <section class="rebirth-shop" aria-labelledby="permanent-title">
+        <h3 id="permanent-title">Permanent upgrades</h3>
+        <div id="rebirth-upgrades" class="rebirth-upgrades"></div>
+      </section>
+      <p id="rebirth-notice" class="rebirth-notice" role="status"></p>
     </section>
     <footer>
       <span>A representative crowd is shown on the floor.</span>

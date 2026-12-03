@@ -7,6 +7,7 @@ const MAX_SPEED = 8;
 const MIN_SPEED = 0.015;
 const QUEUE_BUFFER_SECONDS = 6;
 const STARTING_QUEUE = 12;
+const REBIRTH_UPGRADE_COSTS = [2, 3, 5, 8, 12];
 
 export const TIERS = [
   { name: 'Corner Entrance', threshold: 0, scale: 1, description: 'A few people have already found the door.' },
@@ -112,6 +113,22 @@ export const TRANSPORT = [
   maxLevel: option.levels.length,
 }));
 
+export const REBIRTH_UPGRADES = [
+  { id: 'capacity', name: 'Reinforced Chambers', description: 'Fit one extra person in each compartment before entrance scaling for every level.' },
+  { id: 'flywheel', name: 'Balanced Flywheel', description: 'Each level adds 16% to hand push strength and gives the door 10% longer to coast.' },
+  { id: 'drive', name: 'Motor Overdrive', description: 'Each level increases the installed motor’s cruising speed by 10%.' },
+].map((upgrade) => ({ ...upgrade, maxLevel: REBIRTH_UPGRADE_COSTS.length }));
+
+export const REBIRTH_CARDS = [
+  { id: 'reinvestment', name: 'Reinvestment Plan', description: 'Get 5% of the credits spent on upgrades this run as starting credits for the next.' },
+  { id: 'starter-motor', name: 'Starter Motor', description: 'Begin with Drive Motor level 1 and 15% more cruising speed for this run.' },
+  { id: 'wide-lanes', name: 'Expanded Compartments', description: 'Fit 12% more people per compartment, rounded up, for this run.' },
+  { id: 'processing-grant', name: 'Processing Grant', description: 'Earn one extra credit for every person admitted this run.' },
+  { id: 'transfer-priority', name: 'Transfer Priority', description: 'All transport modes bring in 20% more arrivals this run.' },
+  { id: 'polished-bearings', name: 'Polished Bearings', description: 'Hand pushes are 30% stronger and keep the door coasting 30% longer this run.' },
+  { id: 'wholesale-parts', name: 'Wholesale Parts', description: 'Door and transport upgrades cost 15% fewer credits this run, rounded up.' },
+];
+
 function finite(value, min, max) {
   return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 }
@@ -122,13 +139,45 @@ function tierFor(admitted) {
   return tier;
 }
 
+function applyPartsDiscount(cost, card) {
+  return card === 'wholesale-parts' ? Math.ceil(cost * 0.85) : cost;
+}
+
+function doorUpgradePrice(upgrade, level, card) {
+  return applyPartsDiscount(Math.ceil(upgrade.baseCost * upgrade.growth ** level), card);
+}
+
+function inferSpending(upgrades, transportLevels, card) {
+  let spent = 0;
+  for (const upgrade of UPGRADES) {
+    const firstLevel = card === 'starter-motor' && upgrade.id === 'motor' ? 1 : 0;
+    for (let level = firstLevel; level < upgrades[upgrade.id]; level += 1) {
+      spent += doorUpgradePrice(upgrade, level, card);
+    }
+  }
+  for (const { id, levels } of TRANSPORT) {
+    for (let level = 0; level < transportLevels[id]; level += 1) {
+      spent += applyPartsDiscount(levels[level].cost, card);
+    }
+  }
+  return spent;
+}
+
 export function createGame(save = {}) {
   const previous = save ?? {};
   const admitted = Math.floor(finite(previous.admitted, 0, GOAL));
   const finished = admitted === GOAL;
-  const upgrades = Object.fromEntries(UPGRADES.map(({ id, maxLevel }) => [
-    id, Math.floor(finite(previous.upgrades?.[id], 0, maxLevel)),
+  const rebirthCount = Math.floor(finite(previous.rebirthCount, 0, Number.MAX_SAFE_INTEGER));
+  const rebirthPoints = Math.floor(finite(previous.rebirthPoints, 0, Number.MAX_SAFE_INTEGER));
+  const rebirthCard = rebirthCount > 0 && REBIRTH_CARDS.some(({ id }) => id === previous.rebirthCard)
+    ? previous.rebirthCard : null;
+  const rebirthUpgrades = Object.fromEntries(REBIRTH_UPGRADES.map(({ id, maxLevel }) => [
+    id, Math.floor(finite(previous.rebirthUpgrades?.[id], 0, maxLevel)),
   ]));
+  const upgrades = Object.fromEntries(UPGRADES.map(({ id, maxLevel }) => {
+    const minimum = rebirthCard === 'starter-motor' && id === 'motor' ? 1 : 0;
+    return [id, Math.floor(finite(previous.upgrades?.[id], minimum, maxLevel))];
+  }));
   const previousTransport = Math.floor(finite(previous.transport, 0, TRANSPORT.length - 1));
   const transportLevels = {};
   let transport = 0;
@@ -139,11 +188,16 @@ export function createGame(save = {}) {
     transportLevels[option.id] = level;
     if (level > 0) transport = index;
   }
-  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, totalArrivalRate(transportLevels) * QUEUE_BUFFER_SECONDS);
+  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, totalArrivalRate(transportLevels, rebirthCard) * QUEUE_BUFFER_SECONDS);
+  const creditsSpent = Math.floor(finite(
+    previous.creditsSpent ?? inferSpending(upgrades, transportLevels, rebirthCard),
+    0, Number.MAX_SAFE_INTEGER,
+  ));
 
   return {
     admitted,
-    credits: Math.floor(finite(previous.credits, 0, GOAL * 11)),
+    credits: Math.floor(finite(previous.credits, 0, Number.MAX_SAFE_INTEGER)),
+    creditsSpent,
     turns: finite(previous.turns, 0, Number.MAX_SAFE_INTEGER),
     angle: finite(previous.angle, 0, FULL_TURN) % FULL_TURN,
     speed: finished ? 0 : finite(previous.speed, 0, MAX_SPEED),
@@ -154,40 +208,48 @@ export function createGame(save = {}) {
     finished,
     tier: tierFor(admitted),
     offlineAdmitted: 0,
+    rebirthCount,
+    rebirthPoints,
+    rebirthUpgrades,
+    rebirthCard,
   };
 }
 
 function compartmentCapacity(state) {
-  return (2 + state.upgrades.chambers) * TIERS[state.tier].scale;
+  const capacity = (2 + state.upgrades.chambers + state.rebirthUpgrades.capacity) * TIERS[state.tier].scale;
+  return state.rebirthCard === 'wide-lanes' ? Math.ceil(capacity * 1.12) : capacity;
 }
 
-function totalArrivalRate(transportLevels) {
+function totalArrivalRate(transportLevels, card) {
   let rate = 0;
   for (const { id, levels } of TRANSPORT) rate += levels[transportLevels[id] - 1]?.arrivalRate ?? 0;
-  return rate;
+  return card === 'transfer-priority' ? rate * 1.2 : rate;
 }
 
 export function getStats(state) {
   const { motor, bearings, fare } = state.upgrades;
+  const { flywheel, drive } = state.rebirthUpgrades;
   const capacity = compartmentCapacity(state);
-  const arrivalRate = totalArrivalRate(state.transportLevels);
-  const cruise = motor === 0 ? 0 : 0.82 + (motor - 1) * 0.3;
+  const arrivalRate = totalArrivalRate(state.transportLevels, state.rebirthCard);
+  const cruiseBonus = state.rebirthCard === 'starter-motor' ? 1.15 : 1;
+  const handBonus = state.rebirthCard === 'polished-bearings' ? 1.3 : 1;
+  const cruise = motor === 0 ? 0 : (0.82 + (motor - 1) * 0.3) * (1 + drive * 0.1) * cruiseBonus;
 
   return {
     capacity,
     motor: cruise,
-    earnings: 1 + fare,
+    earnings: 1 + fare + Number(state.rebirthCard === 'processing-grant'),
     arrivalRate,
     perSecond: state.finished ? 0 : Math.min(arrivalRate, capacity * Math.max(cruise, state.speed) / GATE_ANGLE),
-    push: 1.85 + bearings * 0.22,
-    drag: 0.84 / (1 + bearings * 0.13),
+    push: (1.85 + bearings * 0.22) * (1 + flywheel * 0.16) * handBonus,
+    drag: 0.84 / ((1 + bearings * 0.13) * (1 + flywheel * 0.1) * handBonus),
   };
 }
 
 export function getCost(state, id) {
   const upgrade = UPGRADES.find((item) => item.id === id);
   if (!upgrade || state.upgrades[id] >= upgrade.maxLevel) return Infinity;
-  return Math.ceil(upgrade.baseCost * upgrade.growth ** state.upgrades[id]);
+  return doorUpgradePrice(upgrade, state.upgrades[id], state.rebirthCard);
 }
 
 export function buyUpgrade(state, id) {
@@ -197,18 +259,21 @@ export function buyUpgrade(state, id) {
   if (state.credits < cost) return false;
 
   state.credits -= cost;
+  state.creditsSpent += cost;
   state.upgrades[id] += 1;
   return true;
 }
 
 export function getTransportRate(state, id, level = state.transportLevels[id]) {
   const option = TRANSPORT.find((item) => item.id === id);
-  return option?.levels[level - 1]?.arrivalRate ?? 0;
+  const rate = option?.levels[level - 1]?.arrivalRate ?? 0;
+  return state.rebirthCard === 'transfer-priority' ? rate * 1.2 : rate;
 }
 
 export function getTransportCost(state, id) {
   const option = TRANSPORT.find((item) => item.id === id);
-  return option?.levels[state.transportLevels[id]]?.cost ?? Infinity;
+  const cost = option?.levels[state.transportLevels[id]]?.cost ?? Infinity;
+  return applyPartsDiscount(cost, state.rebirthCard);
 }
 
 export function buyTransport(state, id) {
@@ -217,8 +282,48 @@ export function buyTransport(state, id) {
   const cost = getTransportCost(state, id);
   if (state.credits < cost) return false;
   state.credits -= cost;
+  state.creditsSpent += cost;
   state.transportLevels[id] += 1;
   state.transport = Math.max(state.transport, index);
+  return true;
+}
+
+export function getRebirthUpgradeCost(state, id) {
+  return REBIRTH_UPGRADE_COSTS[state.rebirthUpgrades[id]] ?? Infinity;
+}
+
+export function buyRebirthUpgrade(state, id) {
+  const cost = getRebirthUpgradeCost(state, id);
+  if (state.rebirthPoints < cost) return false;
+  state.rebirthPoints -= cost;
+  state.rebirthUpgrades[id] += 1;
+  return true;
+}
+
+export function getRebirthReward(state) {
+  return Math.min(Number.MAX_SAFE_INTEGER, 5 + state.rebirthCount * 2);
+}
+
+export function getRebirthCards(state) {
+  if (!state.finished) return [];
+  const variations = REBIRTH_CARDS.length - 1;
+  const first = state.rebirthCount % variations;
+  const offset = 1 + Math.floor(state.rebirthCount / variations) % (variations - 1);
+  const second = (first + offset) % variations;
+  return [REBIRTH_CARDS[0], REBIRTH_CARDS[1 + first], REBIRTH_CARDS[1 + second]];
+}
+
+export function rebirth(state, cardId) {
+  if (!getRebirthCards(state).some(({ id }) => id === cardId)) return false;
+
+  Object.assign(state, createGame({
+    rebirthCount: state.rebirthCount + 1,
+    rebirthPoints: state.rebirthPoints + getRebirthReward(state),
+    rebirthUpgrades: state.rebirthUpgrades,
+    rebirthCard: cardId,
+    credits: cardId === 'reinvestment' ? Math.floor(state.creditsSpent / 20) : 0,
+    creditsSpent: 0,
+  }));
   return true;
 }
 
