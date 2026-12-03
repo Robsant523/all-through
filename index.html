@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171814">
+  <meta name="description" content="An incremental game about a revolving door and the longest line on Earth.">
+  <title>All Through</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./game.mjs"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="mast">
+      <div class="brand"><span class="mark" aria-hidden="true">✣</span> All Through</div>
+      <span class="save" id="save-status">Progress saved on this device</span>
+    </header>
+    <section class="population" aria-labelledby="total">
+      <div>
+        <p class="mono">People through the door</p>
+        <h1 id="total">0</h1>
+      </div>
+      <div class="global">
+        <strong>8,000,000,000</strong>
+        <span class="mono">People to admit</span>
+      </div>
+      <div class="progress-line">
+        <progress id="progress" max="8000000000" value="0" aria-label="Progress toward admitting all of humanity"></progress>
+        <span id="percent">0%</span>
+      </div>
+    </section>
+
+    <div class="workbench">
+      <section class="facility" aria-labelledby="tier-name">
+        <header class="section-head">
+          <div><p class="mono" id="tier-number">Entrance 1 / 7</p><h2 id="tier-name">Corner Entrance</h2></div>
+          <span class="condition" id="condition">Idle</span>
+        </header>
+        <div class="door-area">
+          <canvas id="door" width="800" height="520" aria-hidden="true"></canvas>
+          <div class="done" id="done" hidden>
+            <p class="mono">Intake complete</p>
+            <h2>Everyone made it.</h2>
+            <p>All 8 billion people are through the door.</p>
+          </div>
+          <div id="admit-burst" class="admit-burst" aria-hidden="true" hidden></div>
+        </div>
+        <div class="control">
+          <button type="button" id="push" class="push"><span aria-hidden="true">↻</span> Push door <kbd aria-hidden="true">SPACE</kbd></button>
+          <p id="controls-hint">Tap to push or drag the door clockwise. Hold Space to keep pushing.</p>
+        </div>
+      </section>
+
+      <aside class="operations" aria-labelledby="upgrades-title">
+        <div class="metrics">
+          <div><span class="mono">Credits</span><strong id="credits">0</strong></div>
+          <div><span class="mono">People / sec</span><strong id="rate">0</strong></div>
+        </div>
+        <header class="section-head upgrades-head"><h2 id="upgrades-title">Door upgrades</h2><span id="capacity">2 per compartment</span></header>
+        <div id="upgrades"></div>
+        <p id="notice" class="notice" role="status"></p>
+      </aside>
+    </div>
+
+    <section class="intake" aria-label="Entrance milestones">
+      <div><p class="mono">Next entrance</p><h2 id="next-name">District Concourse</h2></div>
+      <p id="next-detail">Reach 150 people to expand the entrance.</p>
+    </section>
+    <footer>
+      <span>A representative crowd is shown on the floor.</span>
+      <span>The motor runs for up to four hours while you’re away.</span>
+    </footer>
+  </main>
+</body>
+</html>
