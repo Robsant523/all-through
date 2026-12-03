@@ -1,5 +1,5 @@
 import {
-  GOAL, TIERS, UPGRADES, advanceOffline, buyUpgrade, createGame,
+  GOAL, TIERS, TRANSPORT, UPGRADES, advanceOffline, buyTransport, buyUpgrade, createGame,
   getCost, getStats, pushDoor, tick,
 } from './simulation.mjs';
 import { createDoorView } from './door-view.mjs';
@@ -42,10 +42,10 @@ function readSave() {
 
 function save() {
   try {
-    const { admitted, credits, turns, angle, upgrades } = state;
+    const { admitted, credits, turns, angle, upgrades, transport, waiting } = state;
     localStorage.setItem(storageKey, JSON.stringify({
       savedAt: Date.now(),
-      game: { admitted, credits, turns, angle, upgrades },
+      game: { admitted, credits, turns, angle, upgrades, transport, waiting },
     }));
     updateText(get('save-status'), 'Progress saved on this device');
   } catch {
@@ -102,6 +102,30 @@ const upgradeRows = UPGRADES.map((upgrade) => {
   return { button, level, upgrade };
 });
 
+const transportCards = TRANSPORT.map((option) => {
+  const card = document.createElement('article');
+  card.className = 'transport-option';
+  const name = document.createElement('h3');
+  name.textContent = option.name;
+  const rate = document.createElement('p');
+  rate.className = 'transport-card-rate';
+  rate.textContent = formatShort(option.arrivalRate) + ' arrivals/sec';
+  const description = document.createElement('p');
+  description.textContent = option.description;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'buy-' + option.id;
+  button.addEventListener('click', () => {
+    if (!buyTransport(state, option.id)) return;
+    showNotice(option.name + ' now bring people to the entrance.');
+    save();
+    renderInterface(performance.now());
+  });
+  card.append(name, rate, description, button);
+  get('transport-options').append(card);
+  return { card, button, option };
+});
+
 function renderInterface(now) {
   const stats = getStats(state);
   const tier = TIERS[state.tier];
@@ -118,6 +142,7 @@ function renderInterface(now) {
   updateText(get('credits'), formatShort(state.credits));
   get('credits').title = whole.format(state.credits) + ' credits';
   updateText(get('rate'), stats.perSecond < 10 ? precise.format(stats.perSecond) : formatShort(Math.round(stats.perSecond)));
+  updateText(get('arrival-rate'), stats.arrivalRate < 10 ? precise.format(stats.arrivalRate) : formatShort(Math.round(stats.arrivalRate)));
   updateText(get('capacity'), formatShort(stats.capacity) + ' per compartment');
   updateText(get('next-name'), state.finished ? 'All entrances complete' : next?.name ?? 'Final intake');
   updateText(get('next-detail'), state.finished ? 'All 8 billion people admitted.' :
@@ -142,6 +167,22 @@ function renderInterface(now) {
     updateText(button, maxed ? 'Max' : locked ? 'Locked' : formatShort(cost));
     updateText(level, locked ? 'Unlocks at ' + whole.format(upgrade.unlockAt) + ' people' :
       'Level ' + state.upgrades[upgrade.id] + ' / ' + upgrade.maxLevel);
+  }
+  for (const [index, { card, button, option }] of transportCards.entries()) {
+    const active = index === state.transport;
+    const unlocked = index < state.transport;
+    const next = index === state.transport + 1;
+    const cost = whole.format(option.cost) + ' credits';
+    const requirement = index > 0 ? TRANSPORT[index - 1].name : '';
+    card.dataset.active = String(active);
+    button.disabled = !next || state.finished || state.credits < option.cost;
+    const price = formatShort(option.cost);
+    updateText(button, active ? 'Active' : unlocked ? 'Unlocked' : next ? price : 'Locked · ' + price);
+    const label = active ? option.name + ' active' : unlocked ? option.name + ' unlocked' :
+      next ? 'Unlock ' + option.name + ' for ' + cost :
+        option.name + ' costs ' + cost + ' and requires ' + requirement;
+    button.setAttribute('aria-label', label);
+    button.title = label;
   }
   const burst = get('admit-burst');
   burst.hidden = state.finished || burstCount === 0 || now > burstUntil;

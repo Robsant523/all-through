@@ -5,6 +5,8 @@ const FULL_TURN = Math.PI * 2;
 const GATE_ANGLE = FULL_TURN / 4;
 const MAX_SPEED = 8;
 const MIN_SPEED = 0.015;
+const QUEUE_BUFFER_SECONDS = 6;
+const STARTING_QUEUE = 12;
 
 export const TIERS = [
   { name: 'Corner Entrance', threshold: 0, scale: 1, description: 'A few people have already found the door.' },
@@ -55,6 +57,13 @@ export const UPGRADES = [
   },
 ];
 
+export const TRANSPORT = [
+  { id: 'walk-ins', name: 'Walk-ins', description: 'People arrive on foot.', cost: 0, arrivalRate: 6 },
+  { id: 'buses', name: 'Buses', description: 'Shuttle in crowds from across town.', cost: 90, arrivalRate: 180 },
+  { id: 'trains', name: 'Trains', description: 'Bring in commuters from across the country.', cost: 22_000, arrivalRate: 12_000 },
+  { id: 'planes', name: 'Planes', description: 'Keep the entrance supplied from around the world.', cost: 2_400_000, arrivalRate: 25_000_000 },
+];
+
 function finite(value, min, max) {
   return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 }
@@ -72,6 +81,8 @@ export function createGame(save = {}) {
   const upgrades = Object.fromEntries(UPGRADES.map(({ id, maxLevel }) => [
     id, Math.floor(finite(previous.upgrades?.[id], 0, maxLevel)),
   ]));
+  const transport = Math.floor(finite(previous.transport, 0, TRANSPORT.length - 1));
+  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, TRANSPORT[transport].arrivalRate * QUEUE_BUFFER_SECONDS);
 
   return {
     admitted,
@@ -80,22 +91,30 @@ export function createGame(save = {}) {
     angle: finite(previous.angle, 0, FULL_TURN) % FULL_TURN,
     speed: finished ? 0 : finite(previous.speed, 0, MAX_SPEED),
     upgrades,
+    transport,
+    waiting,
     finished,
     tier: tierFor(admitted),
     offlineAdmitted: 0,
   };
 }
 
+function compartmentCapacity(state) {
+  return (2 + state.upgrades.chambers) * TIERS[state.tier].scale;
+}
+
 export function getStats(state) {
-  const { chambers, motor, bearings, fare } = state.upgrades;
-  const capacity = (2 + chambers) * TIERS[state.tier].scale;
+  const { motor, bearings, fare } = state.upgrades;
+  const capacity = compartmentCapacity(state);
+  const arrivalRate = TRANSPORT[state.transport].arrivalRate;
   const cruise = motor === 0 ? 0 : 0.82 + (motor - 1) * 0.3;
 
   return {
     capacity,
     motor: cruise,
     earnings: 1 + fare,
-    perSecond: state.finished ? 0 : capacity * Math.max(cruise, state.speed) / GATE_ANGLE,
+    arrivalRate,
+    perSecond: state.finished ? 0 : Math.min(arrivalRate, capacity * Math.max(cruise, state.speed) / GATE_ANGLE),
     push: 1.85 + bearings * 0.22,
     drag: 0.84 / (1 + bearings * 0.13),
   };
@@ -118,6 +137,14 @@ export function buyUpgrade(state, id) {
   return true;
 }
 
+export function buyTransport(state, id) {
+  const next = TRANSPORT[state.transport + 1];
+  if (state.finished || !next || next.id !== id || state.credits < next.cost) return false;
+  state.credits -= next.cost;
+  state.transport += 1;
+  return true;
+}
+
 export function pushDoor(state, strength = 1) {
   const effort = finite(strength, 0, 3);
   if (state.finished || effort === 0) return false;
@@ -126,42 +153,73 @@ export function pushDoor(state, strength = 1) {
   return true;
 }
 
-function admitPassages(state, passages, earnings) {
-  let used = 0;
-  while (passages > 0 && state.admitted < GOAL) {
-    const { capacity } = getStats(state);
-    const destination = TIERS[state.tier + 1]?.threshold ?? GOAL;
-    const toDestination = Math.ceil((destination - state.admitted) / capacity);
-    const steps = Math.min(passages, toDestination);
-    const people = Math.min(GOAL - state.admitted, steps * capacity);
+function fillQueue(state, seconds, arrivalRate) {
+  const room = arrivalRate * QUEUE_BUFFER_SECONDS;
+  state.waiting = Math.min(room, state.waiting + arrivalRate * seconds);
+}
 
-    state.admitted += people;
-    state.credits += earnings * people;
-    used += steps;
-    passages -= steps;
+function admitCompartment(state, earnings) {
+  const waiting = Math.floor(state.waiting + 1e-8);
+  const people = Math.min(GOAL - state.admitted, waiting, compartmentCapacity(state));
+  state.waiting = Math.max(0, state.waiting - people);
+  state.admitted += people;
+  state.credits += earnings * people;
+  if (TIERS[state.tier + 1]?.threshold <= state.admitted) {
     state.tier = tierFor(state.admitted);
   }
+}
 
-  return used;
+function handTravel(speed, drag, seconds) {
+  return speed * -Math.expm1(-drag * seconds) / drag;
+}
+
+function sweepTime(distance, motor, handSpeed, drag, coastTime) {
+  if (motor === 0) return -Math.log1p(-distance * drag / handSpeed) / drag;
+
+  const coastTravel = handTravel(handSpeed, drag, coastTime);
+  if (distance >= motor * coastTime + coastTravel) return (distance - coastTravel) / motor;
+
+  // When the motor and the push overlap, find when the blade crossed the gate.
+  let lower = distance / (motor + handSpeed);
+  let upper = Math.min(coastTime, distance / motor);
+  for (let i = 0; i < 24; i += 1) {
+    const middle = (lower + upper) / 2;
+    if (motor * middle + handTravel(handSpeed, drag, middle) < distance) lower = middle;
+    else upper = middle;
+  }
+  return (lower + upper) / 2;
 }
 
 export function tick(state, seconds) {
   if (state.finished || !Number.isFinite(seconds) || seconds <= 0) return 0;
-  const { motor, drag, earnings } = getStats(state);
+  const { motor, drag, earnings, arrivalRate } = getStats(state);
   const before = state.admitted;
   const handSpeed = Math.max(0, state.speed - motor);
   const coastTime = handSpeed > MIN_SPEED ? Math.log(handSpeed / MIN_SPEED) / drag : 0;
-  const decay = Math.exp(-drag * Math.min(seconds, coastTime));
-  const movement = motor * seconds + handSpeed * (1 - decay) / drag;
+  const movement = motor * seconds + handTravel(handSpeed, drag, Math.min(seconds, coastTime));
   const startGate = Math.floor(state.angle / GATE_ANGLE);
   const endGate = Math.floor((state.angle + movement) / GATE_ANGLE);
-  const used = admitPassages(state, endGate - startGate, earnings);
+  let previousSweepAt = 0;
+  let travel = movement;
 
-  state.finished = state.admitted === GOAL;
-  const travel = state.finished ? ((startGate + used) * GATE_ANGLE - state.angle) : movement;
+  for (let gate = startGate + 1; gate <= endGate; gate += 1) {
+    const distance = gate * GATE_ANGLE - state.angle;
+    const at = sweepTime(distance, motor, handSpeed, drag, coastTime);
+    const sweepAt = Math.max(previousSweepAt, Math.min(seconds, at));
+    fillQueue(state, sweepAt - previousSweepAt, arrivalRate);
+    admitCompartment(state, earnings);
+    previousSweepAt = sweepAt;
+    if (state.admitted === GOAL) {
+      state.finished = true;
+      travel = distance;
+      break;
+    }
+  }
+
+  if (!state.finished) fillQueue(state, seconds - previousSweepAt, arrivalRate);
   state.angle = (state.angle + travel) % FULL_TURN;
   state.turns += travel / FULL_TURN;
-  state.speed = state.finished ? 0 : motor + (seconds < coastTime ? handSpeed * decay : 0);
+  state.speed = state.finished ? 0 : motor + (seconds < coastTime ? handSpeed * Math.exp(-drag * seconds) : 0);
   return state.admitted - before;
 }
 
