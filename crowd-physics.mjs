@@ -7,7 +7,8 @@ const TURN = Math.PI * 2;
 const SECTOR = TURN / 4;
 const OPENING = Math.PI / 5;
 const STEP = 1 / 120;
-const MAX_PEOPLE = 180;
+export const FLOOR_CAPACITY = 144;
+const HALL_CAPACITY = 36;
 const CELL = 15;
 const COLUMNS = 54;
 const ROWS = 35;
@@ -66,7 +67,7 @@ function walk(person, radius, dt, rotorMoving) {
   const bearing = Math.atan2(dy, dx);
   const distance = Math.hypot(dx, dy);
   const headingOut = Math.abs(bearing) < OPENING - 0.12 && person.rotation > 0.18;
-  const target = headingOut ? radius + 23 : radius * person.track;
+  const target = headingOut ? radius - person.size - WALL_HALF_WIDTH : radius * person.track;
   const advance = (headingOut ? 375 : 63) * dt;
   setPolar(person, distance + Math.max(-advance, Math.min(advance, target - distance)), bearing);
 }
@@ -97,7 +98,6 @@ function resolveHousing(person, radius, angle, sweep, rotorMoving) {
   }
   const opening = OPENING - wallGap / radius;
   const atEntry = Math.abs(bearing) > Math.PI - opening;
-  const atExit = Math.abs(bearing) < opening;
 
   if (person.phase === 'queue') {
     if ((!atEntry || !rotorMoving) && distance < radius + wallGap) {
@@ -105,10 +105,7 @@ function resolveHousing(person, radius, angle, sweep, rotorMoving) {
       return;
     }
     if (distance < radius - wallGap) person.phase = 'door';
-  } else if (atExit && rotorMoving && person.rotation > 0.18 && distance > radius + wallGap) {
-    person.phase = 'hall';
-    return;
-  } else if ((!atExit || !rotorMoving) && distance > radius - wallGap) {
+  } else if (distance > radius - wallGap) {
     distance = radius - wallGap;
     setPolar(person, distance, bearing);
   }
@@ -124,7 +121,7 @@ function resolveHousing(person, radius, angle, sweep, rotorMoving) {
   bearing = Math.atan2(dy, dx);
   if (person.phase === 'queue' && Math.abs(bearing) <= Math.PI - opening && distance < radius + wallGap) {
     setPolar(person, radius + wallGap, bearing);
-  } else if (person.phase === 'door' && Math.abs(bearing) >= opening && distance > radius - wallGap) {
+  } else if (person.phase === 'door' && distance > radius - wallGap) {
     setPolar(person, radius - wallGap, bearing);
   }
 }
@@ -149,20 +146,21 @@ function separate(first, second) {
 export function createCrowd() {
   const people = [];
   const cells = new Int16Array(COLUMNS * ROWS);
-  const next = new Int16Array(MAX_PEOPLE);
+  const next = new Int16Array(FLOOR_CAPACITY + HALL_CAPACITY);
   let nextId = 0;
   let lastAngle = 0;
   let lastRadius = 0;
-  let initialized = false;
+  let lastAdmitted = null;
+  let lastTarget = 0;
 
-  function addPerson(radius, ready = false) {
+  function addPerson(radius, batchIndex, ready) {
     const id = nextId++;
     const lane = (random(id * 8) - 0.5) * 100;
     const size = 4.2 + random(id * 8 + 1) * 0.9;
     const person = {
       id,
-      x: ready ? 44 + random(id * 8 + 2) * (X - radius - 60) : 36 + random(id * 8 + 2) * 20,
-      y: Y + lane + (random(id * 8 + 3) - 0.5) * 65,
+      x: ready ? 44 + random(id * 8 + 2) * (X - radius - 60) : 36 + Math.floor(batchIndex / 12) * 12 + random(id * 8 + 2) * 4,
+      y: Y + ((id * 5) % 12 - 5.5) * 13 + (random(id * 8 + 3) - 0.5) * 3,
       facing: 0,
       size,
       shade: SHADES[id % SHADES.length],
@@ -181,10 +179,10 @@ export function createCrowd() {
     // Stage a few passengers before the first push so one shove moves a visible group.
     const sector = angle + SECTOR * Math.floor((-1.19 - angle) / SECTOR);
     const bearing = sector + SECTOR * 0.63;
-    for (let index = 0; index < Math.min(4, people.length); index++) {
+    for (let index = 0; index < Math.min(2, people.length); index++) {
       const person = people[index];
       person.phase = 'door';
-      setPolar(person, radius * (0.53 + (index % 2) * 0.18), bearing - Math.floor(index / 2) * 0.23);
+      setPolar(person, radius * (0.53 + index * 0.18), bearing);
     }
   }
 
@@ -236,17 +234,61 @@ export function createCrowd() {
     return changed;
   }
 
-  function update({ angle, radius, dt, count, finished }) {
-    const target = finished ? 0 : Math.min(MAX_PEOPLE, Math.max(0, Math.floor(count)));
-    let changed = lastRadius !== radius || target !== people.length;
-    if (finished) people.length = 0;
-    if (!initialized || dt <= 0) lastAngle = angle;
-    if (people.length > target) people.length = target;
-    while (people.length < target) addPerson(radius, !initialized);
-    if (!initialized && target > 0) {
-      stageFirstCompartment(radius, angle);
-      initialized = true;
+  function releaseIntoHall(person, radius, index) {
+    const bearing = Math.atan2(person.y - Y, person.x - X);
+    const exitAngle = Math.abs(bearing) < OPENING - 0.1 ? bearing : person.lane / radius;
+    // A high-capacity sweep can clear an entire visible queue in one frame.
+    // Place that batch at the exit so all departures keep walking even if the rotor stops.
+    setPolar(person, radius + person.size + WALL_HALF_WIDTH + Math.floor(index / 8) * 12, exitAngle);
+    person.phase = 'hall';
+  }
+
+  function reconcileQueue(target, admissions, radius, initial) {
+    // Allocate an admission to a real pedestrian, starting with the compartment nearest the exit.
+    const waiting = people.filter((person) => person.phase !== 'hall');
+    let hallSpace = HALL_CAPACITY - (people.length - waiting.length);
+    if (admissions > 0) {
+      waiting.sort((a, b) => Number(b.phase === 'door') - Number(a.phase === 'door') || b.x - a.x);
     }
+    const leaving = Math.min(admissions, waiting.length);
+    const removed = new Set();
+    for (let index = 0; index < leaving; index++) {
+      const person = waiting[index];
+      if (hallSpace > 0) {
+        releaseIntoHall(person, radius, index);
+        hallSpace--;
+      } else {
+        removed.add(person);
+      }
+    }
+    // An arrival and its admission can occur within a single animation frame.
+    const sameFrame = Math.min(hallSpace, admissions - leaving);
+    for (let index = 0; index < sameFrame; index++) {
+      const person = addPerson(radius, index, false);
+      releaseIntoHall(person, radius, leaving + index);
+    }
+    const remaining = waiting.length - leaving;
+    for (let index = leaving + target; index < waiting.length; index++) removed.add(waiting[index]);
+    if (removed.size) {
+      for (let index = people.length - 1; index >= 0; index--) {
+        if (removed.has(people[index])) people.splice(index, 1);
+      }
+    }
+    for (let index = 0; index < target - remaining; index++) addPerson(radius, index, initial);
+  }
+
+  function update({ angle, radius, dt, count, admitted, finished }) {
+    const target = Math.min(FLOOR_CAPACITY, Math.max(0, Math.floor(count)));
+    const initial = lastAdmitted === null;
+    let changed = lastRadius !== radius || target !== lastTarget || admitted !== lastAdmitted;
+    if (finished) {
+      changed ||= people.length > 0;
+      people.length = 0;
+    } else if (initial || target !== lastTarget || admitted !== lastAdmitted) {
+      reconcileQueue(target, initial ? 0 : Math.max(0, admitted - lastAdmitted), radius, initial);
+      if (initial) stageFirstCompartment(radius, angle);
+    }
+    if (initial || dt <= 0) lastAngle = angle;
     if (dt > 0 && people.length > 0) {
       const elapsed = Math.min(0.25, dt);
       // The rotor only advances clockwise. A wrap from 2π to 0 is a small move.
@@ -260,13 +302,14 @@ export function createCrowd() {
         const person = people[index];
         if (person.phase === 'hall' && person.x >= 756) {
           people.splice(index, 1);
-          addPerson(radius);
           changed = true;
         }
       }
     }
     lastAngle = angle;
     lastRadius = radius;
+    lastAdmitted = admitted;
+    lastTarget = target;
     return changed;
   }
 

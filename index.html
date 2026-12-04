@@ -60,6 +60,24 @@
           <button type="button" id="push" class="push"><span aria-hidden="true">↻</span> Push door <kbd aria-hidden="true">SPACE</kbd></button>
           <p id="controls-hint">Tap to push or drag the door clockwise. Hold Space to keep pushing.</p>
         </div>
+        <div class="queue">
+          <div class="queue-count">
+            <p><strong id="queue-waiting">6</strong> waiting</p>
+            <span>1 dot = 1 person</span>
+          </div>
+          <details id="queue-overflow" hidden>
+            <summary>View the rest of the line (<span id="queue-beyond">0</span>)</summary>
+            <div id="queue-navigation" class="queue-navigation" role="group" aria-label="Queue pages">
+              <button id="queue-previous" type="button" aria-label="Previous queue page">‹</button>
+              <label>Page <input id="queue-page" type="number" inputmode="numeric" min="1" step="1" value="1"></label>
+              <span>of <span id="queue-pages">1</span></span>
+              <button id="queue-next" type="button" aria-label="Next queue page">›</button>
+              <button id="queue-back" type="button">Back of line</button>
+            </div>
+            <p id="queue-range"></p>
+            <div id="queue-dots" aria-hidden="true"></div>
+          </details>
+        </div>
         <section class="transport" aria-labelledby="transport-title">
           <header class="section-head">
             <div><h2 id="transport-title">Arrival upgrades</h2><p>Unlock transport in order, then level up any route.</p></div>
@@ -119,7 +137,6 @@
       <p id="rebirth-notice" class="rebirth-notice" role="status"></p>
     </section>
     <footer>
-      <span>A representative crowd is shown on the floor.</span>
       <span>The motor runs for up to four hours while you’re away.</span>
     </footer>
   </main>

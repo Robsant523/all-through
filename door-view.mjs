@@ -1,4 +1,4 @@
-import { createCrowd } from './crowd-physics.mjs';
+import { createCrowd, FLOOR_CAPACITY } from './crowd-physics.mjs';
 
 const WIDTH = 800;
 const HEIGHT = 520;
@@ -12,17 +12,18 @@ const RULE = '#afafa2';
 const STRIPE = '#e7e6db';
 const SIGNAL = '#f0cc49';
 const STILL_ANGLE = Math.PI / 8;
-const STILL_QUEUE = Array.from({ length: 42 }, (_, index) => {
-  const column = Math.floor(index / 7);
-  const row = index % 7;
-  return {
-    x: 83 + column * 26 + (index * 29) % 11 - 5,
-    y: CENTER.y + (row - 3) * (20 - column) + (index * 19) % 13 - 6,
-    facing: ((index * 11) % 7 - 3) * 0.085,
-    size: 4.2 + (index % 5) * 0.18,
-    shade: [INK, SOFT_INK, '#4a4d42'][index % 3],
-  };
-});
+
+function drawStillQueue(ctx, radius, count) {
+  // Fill fixed places from the door backward. Existing dots never shift.
+  for (let index = 0; index < count; index++) {
+    const column = Math.floor(index / 9);
+    const row = index % 9;
+    const lane = row % 2 ? -(row + 1) / 2 : row / 2;
+    const x = CENTER.x - radius - 18 - column * 13;
+    const y = CENTER.y + lane * 17 + (column % 2) * 4;
+    person(ctx, x, y, 0, 4.6, SOFT_INK);
+  }
+}
 
 function segment(ctx, x1, y1, x2, y2, color, width = 1) {
   ctx.beginPath();
@@ -197,26 +198,26 @@ export function createDoorView(canvas) {
   let lastStillFrame;
   let wasReduced = false;
 
-  function draw(state, stats, dt = 0, reducedMotion = false) {
+  function draw(state, dt = 0, reducedMotion = false) {
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
     const width = Math.max(1, Math.round(bounds.width * dpr));
     const height = Math.max(1, Math.round(bounds.height * dpr));
     const angle = reducedMotion ? STILL_ANGLE : state.angle;
     const moving = !reducedMotion && Math.abs(state.speed) > 0.08 && !state.finished;
     const radius = 120 + state.tier * 4.5;
+    const floorCount = Math.min(FLOOR_CAPACITY, state.waiting);
     let crowdMoved = false;
     if (!reducedMotion) {
-      const crowdScale = Math.log10(1 + stats.capacity);
-      const arrivalScale = Math.log10(1 + stats.arrivalRate);
-      const count = Math.min(176, 28 + Math.round(state.tier * 13 + arrivalScale * 6 + crowdScale * 5));
-      // Rebase collision detection after any rotation that happened off screen.
-      crowdMoved = crowd.update({ angle, radius, dt: wasReduced ? 0 : dt, count, finished: state.finished });
+      if (wasReduced) crowd = createCrowd();
+      crowdMoved = crowd.update({
+        angle, radius, dt, count: floorCount, admitted: state.admitted, finished: state.finished,
+      });
     }
     wasReduced = reducedMotion;
 
     // Canvas state is stable once the rotor and crowd have both settled.
     const stillFrame = !moving && crowdMoved === false
-      ? [width, height, angle, radius, state.finished, reducedMotion].join(':')
+      ? [width, height, angle, radius, floorCount, state.finished, reducedMotion].join(':')
       : null;
     if (stillFrame && lastStillFrame === stillFrame) return;
     lastStillFrame = stillFrame;
@@ -231,9 +232,10 @@ export function createDoorView(canvas) {
     ctx.drawImage(floor, 0, 0, WIDTH, HEIGHT);
 
     drawChamber(ctx, radius, angle, moving);
-    if (!state.finished) {
-      const people = reducedMotion ? STILL_QUEUE : crowd.people;
-      for (const pedestrian of people) {
+    if (reducedMotion) {
+      drawStillQueue(ctx, radius, floorCount);
+    } else {
+      for (const pedestrian of crowd.people) {
         person(ctx, pedestrian.x, pedestrian.y, pedestrian.facing, pedestrian.size, pedestrian.shade);
       }
     }

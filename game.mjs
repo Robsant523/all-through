@@ -1,15 +1,18 @@
 import {
-  GOAL, REBIRTH_CARDS, REBIRTH_UPGRADES, TIERS, TRANSPORT, UPGRADES,
+  GOAL, OFFLINE_LIMIT, REBIRTH_CARDS, REBIRTH_UPGRADES, TIERS, TRANSPORT, UPGRADES,
   advanceOffline, buyRebirthUpgrade, buyTransport, buyUpgrade, createGame,
   getCost, getRebirthCards, getRebirthReward, getRebirthUpgradeCost, getStats,
   getTransportCost, getTransportRate, pushDoor, rebirth, tick,
 } from './simulation.mjs';
 import { createDoorView } from './door-view.mjs';
+import { FLOOR_CAPACITY } from './crowd-physics.mjs';
+import { createQueueView } from './queue-view.mjs';
 
 const get = (id) => document.getElementById(id);
 const canvas = get('door');
 const pushButton = get('push');
 const view = createDoorView(canvas);
+const queueView = createQueueView();
 const storageKey = 'all-through-save-v1';
 const motionKey = 'all-through-motion-v1';
 const motionSelect = get('motion');
@@ -62,6 +65,11 @@ function prefersReducedMotion() {
   return motionMode === 'reduced' || (motionMode === 'device' && deviceMotion.matches);
 }
 
+function drawFloor(dt = 0) {
+  view.draw(state, dt, reducedMotion);
+  queueView.update(state.waiting, FLOOR_CAPACITY);
+}
+
 function applyMotionMode() {
   motionSelect.value = motionMode;
   const next = prefersReducedMotion();
@@ -71,7 +79,7 @@ function applyMotionMode() {
   burstUntil = 0;
   burstWindow = 0;
   renderInterface(performance.now());
-  view.draw(state, getStats(state), 0, reducedMotion);
+  drawFloor();
 }
 
 function newerRebirthIsSaved() {
@@ -87,13 +95,13 @@ function save() {
   }
   try {
     const {
-      admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting,
+      admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder,
       rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
     } = state;
     localStorage.setItem(storageKey, JSON.stringify({
       savedAt: Date.now(),
       game: {
-        admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting,
+        admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder,
         rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
       },
     }));
@@ -280,7 +288,7 @@ function startRebirth() {
   showNotice(started);
   save();
   renderInterface(performance.now());
-  view.draw(state, getStats(state), 0, reducedMotion);
+  drawFloor();
   pushButton.focus();
 }
 
@@ -300,7 +308,8 @@ function renderInterface(now) {
   updateText(get('credits'), formatShort(state.credits));
   get('credits').title = whole.format(state.credits) + ' credits';
   updateText(get('rate'), stats.perSecond < 10 ? precise.format(stats.perSecond) : formatShort(Math.round(stats.perSecond)));
-  updateText(get('arrival-rate'), stats.arrivalRate < 10 ? precise.format(stats.arrivalRate) : formatShort(Math.round(stats.arrivalRate)));
+  const arrivals = state.waiting < GOAL - state.admitted ? stats.arrivalRate : 0;
+  updateText(get('arrival-rate'), arrivals < 10 ? precise.format(arrivals) : formatShort(Math.round(arrivals)));
   updateText(get('capacity'), formatShort(stats.capacity) + ' per compartment');
   updateText(get('next-name'), state.finished ? 'All entrances complete' : next?.name ?? 'Final intake');
   updateText(get('next-detail'), state.finished ? 'All 8 billion people admitted.' :
@@ -362,12 +371,13 @@ function shove(strength = 1) {
 }
 
 function frame(now) {
-  const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.25) : 0;
+  const dt = lastFrame ? Math.min((now - lastFrame) / 1000, OFFLINE_LIMIT) : 0;
   lastFrame = now;
   if (hold && now - lastPush >= 480) shove(0.7);
   const priorAngle = state.angle;
+  const priorWaiting = state.waiting;
   const added = tick(state, dt);
-  if (state.angle !== priorAngle || added) dirty = true;
+  if (state.angle !== priorAngle || state.waiting !== priorWaiting || added) dirty = true;
   if (added && !reducedMotion) {
     if (now > burstWindow) {
       burstCount = 0;
@@ -386,7 +396,7 @@ function frame(now) {
     renderInterface(now);
     lastPaint = now;
   }
-  view.draw(state, getStats(state), dt, reducedMotion);
+  drawFloor(dt);
   raf = requestAnimationFrame(frame);
 }
 
@@ -402,7 +412,7 @@ get('rebirth-open').addEventListener('click', () => get('rebirth-offers-title').
 get('rebirth-start').addEventListener('click', startRebirth);
 document.addEventListener('keydown', (event) => {
   if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable]') && event.target !== pushButton) return;
+  if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, summary, [contenteditable]') && event.target !== pushButton) return;
   event.preventDefault();
   if (!event.repeat) {
     hold = true;
@@ -454,11 +464,13 @@ function pause() {
 function resume() {
   if (!hiddenAt) return;
   const away = advanceOffline(state, (Date.now() - hiddenAt) / 1000);
+  view.reset();
   hiddenAt = 0;
   lastFrame = 0;
   if (away) showNotice('The motor admitted ' + whole.format(away) + ' people while you were away.');
   save();
   renderInterface(performance.now());
+  drawFloor();
   raf = requestAnimationFrame(frame);
 }
 
@@ -492,6 +504,6 @@ window.addEventListener('storage', (event) => {
   applyMotionMode();
 });
 renderInterface(performance.now());
-view.draw(state, getStats(state), 0, reducedMotion);
+drawFloor();
 if (document.hidden) pause();
 else raf = requestAnimationFrame(frame);

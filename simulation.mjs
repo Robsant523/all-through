@@ -5,8 +5,7 @@ const FULL_TURN = Math.PI * 2;
 const GATE_ANGLE = FULL_TURN / 4;
 const MAX_SPEED = 8;
 const MIN_SPEED = 0.015;
-const QUEUE_BUFFER_SECONDS = 6;
-const STARTING_QUEUE = 12;
+const STARTING_QUEUE = 6;
 const REBIRTH_UPGRADE_COSTS = [2, 3, 5, 8, 12];
 
 export const TIERS = [
@@ -188,7 +187,10 @@ export function createGame(save = {}) {
     transportLevels[option.id] = level;
     if (level > 0) transport = index;
   }
-  const waiting = finite(previous.waiting ?? STARTING_QUEUE, 0, totalArrivalRate(transportLevels, rebirthCard) * QUEUE_BUFFER_SECONDS);
+  const savedQueue = finite(previous.waiting ?? STARTING_QUEUE, 0, GOAL - admitted);
+  const waiting = Math.floor(savedQueue);
+  // Older saves counted fractional arrivals in the queue between frames.
+  const arrivalRemainder = finite(previous.arrivalRemainder ?? (savedQueue - waiting), 0, 1) % 1;
   const creditsSpent = Math.floor(finite(
     previous.creditsSpent ?? inferSpending(upgrades, transportLevels, rebirthCard),
     0, Number.MAX_SAFE_INTEGER,
@@ -205,6 +207,8 @@ export function createGame(save = {}) {
     transport,
     transportLevels,
     waiting,
+    arrivalElapsed: finite(previous.arrivalElapsed, 0, 1) % 1,
+    arrivalRemainder,
     finished,
     tier: tierFor(admitted),
     offlineAdmitted: 0,
@@ -336,14 +340,23 @@ export function pushDoor(state, strength = 1) {
 }
 
 function fillQueue(state, seconds, arrivalRate) {
-  const room = arrivalRate * QUEUE_BUFFER_SECONDS;
-  state.waiting = Math.min(room, state.waiting + arrivalRate * seconds);
+  const elapsed = state.arrivalElapsed + seconds;
+  const batches = Math.floor(elapsed + 1e-9);
+  state.arrivalElapsed = Math.max(0, elapsed - batches);
+  if (batches === 0) return;
+
+  // All route rates, including Transfer Priority, are exact in tenths.
+  const tenths = batches * Math.round(arrivalRate * 10);
+  const fraction = state.arrivalRemainder + (tenths % 10) / 10;
+  const extraPerson = Math.floor(fraction + 1e-10);
+  state.arrivalRemainder = Math.max(0, fraction - extraPerson);
+  const arrivals = Math.floor(tenths / 10) + extraPerson;
+  state.waiting = Math.min(GOAL - state.admitted, state.waiting + arrivals);
 }
 
 function admitCompartment(state, earnings) {
-  const waiting = Math.floor(state.waiting + 1e-8);
-  const people = Math.min(GOAL - state.admitted, waiting, compartmentCapacity(state));
-  state.waiting = Math.max(0, state.waiting - people);
+  const people = Math.min(state.waiting, compartmentCapacity(state));
+  state.waiting -= people;
   state.admitted += people;
   state.credits += earnings * people;
   if (TIERS[state.tier + 1]?.threshold <= state.admitted) {
