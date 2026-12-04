@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171814">
+  <meta name="description" content="An incremental game about a revolving door and the longest line on Earth.">
+  <title>All Through</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./game.mjs"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="mast">
+      <div class="brand"><span class="mark" aria-hidden="true">✣</span> All Through</div>
+      <div class="mast-tools">
+        <label id="testing-tools" class="motion-setting" for="test-run" hidden>
+          <span>Testing</span>
+          <select id="test-run">
+            <option value="">My test run</option>
+            <option value="bus">Bus depot</option>
+            <option value="train">Train station</option>
+            <option value="plane">Airport</option>
+          </select>
+        </label>
+        <label class="motion-setting" for="motion">
+          <span>Motion</span>
+          <select id="motion">
+            <option value="device">Device setting</option>
+            <option value="reduced">Reduced motion</option>
+            <option value="full">Full motion</option>
+          </select>
+        </label>
+        <span class="save" id="save-status">Progress saved on this device</span>
+      </div>
+    </header>
+    <section class="population" aria-labelledby="total">
+      <div>
+        <p class="mono">People through the door</p>
+        <h1 id="total">0</h1>
+      </div>
+      <div class="global">
+        <strong>8,000,000,000</strong>
+        <span class="mono">People to admit</span>
+      </div>
+      <div class="progress-line">
+        <progress id="progress" max="8000000000" value="0" aria-label="Progress toward admitting all of humanity"></progress>
+        <span id="percent">0%</span>
+      </div>
+    </section>
+
+    <div class="workbench">
+      <section class="facility" aria-labelledby="tier-name">
+        <header class="section-head">
+          <div><p class="mono" id="tier-number">Entrance 1 / 7</p><h2 id="tier-name">Corner Entrance</h2></div>
+          <span class="condition" id="condition">Idle</span>
+        </header>
+        <div class="door-area">
+          <canvas id="door" width="800" height="520" aria-hidden="true"></canvas>
+          <div class="done" id="done" hidden>
+            <p class="mono">Intake complete</p>
+            <h2>Everyone made it.</h2>
+            <p>All 8 billion people are through the door.</p>
+            <button type="button" id="rebirth-open" class="rebirth-action" aria-controls="rebirth-offers">View rebirth options</button>
+          </div>
+          <div id="admit-burst" class="admit-burst" aria-hidden="true" hidden></div>
+        </div>
+        <div class="control">
+          <button type="button" id="push" class="push"><span aria-hidden="true">↻</span> Push door <kbd aria-hidden="true">SPACE</kbd></button>
+          <p id="controls-hint">Tap to push or drag the door clockwise. Hold Space to keep pushing.</p>
+        </div>
+        <div class="queue">
+          <div class="queue-count">
+            <p><strong id="queue-waiting">6</strong> waiting</p>
+            <span>1 dot = 1 person</span>
+          </div>
+          <details id="queue-overflow" hidden>
+            <summary>View the rest of the line (<span id="queue-beyond">0</span>)</summary>
+            <div id="queue-navigation" class="queue-navigation" role="group" aria-label="Queue pages">
+              <button id="queue-previous" type="button" aria-label="Previous queue page">‹</button>
+              <label>Page <input id="queue-page" type="number" inputmode="numeric" min="1" step="1" value="1"></label>
+              <span>of <span id="queue-pages">1</span></span>
+              <button id="queue-next" type="button" aria-label="Next queue page">›</button>
+              <button id="queue-back" type="button">Back of line</button>
+            </div>
+            <p id="queue-range"></p>
+            <div id="queue-dots" aria-hidden="true"></div>
+          </details>
+        </div>
+        <section class="transport" aria-labelledby="transport-title">
+          <header class="section-head">
+            <div><h2 id="transport-title">Arrival upgrades</h2><p>Unlock transport in order, then level up any route.</p></div>
+            <div class="transport-rate"><strong id="arrival-rate">–</strong><span class="mono">Arrivals / sec</span></div>
+          </header>
+          <div id="transport-options" class="transport-options"></div>
+        </section>
+      </section>
+
+      <aside class="operations" aria-labelledby="upgrades-title">
+        <div class="metrics">
+          <div><span class="mono">Credits</span><strong id="credits">0</strong></div>
+          <div><span class="mono">People / sec</span><strong id="rate">0</strong></div>
+        </div>
+        <header class="section-head upgrades-head"><h2 id="upgrades-title">Door upgrades</h2><span id="capacity">2 per compartment</span></header>
+        <div id="upgrades"></div>
+        <p id="notice" class="notice" role="status"></p>
+      </aside>
+    </div>
+
+    <section class="intake" aria-label="Entrance milestones">
+      <div><p class="mono">Next entrance</p><h2 id="next-name">District Concourse</h2></div>
+      <p id="next-detail">Reach 150 people to expand the entrance.</p>
+    </section>
+
+    <section class="rebirth" id="rebirth" aria-labelledby="rebirth-title">
+      <header class="section-head rebirth-head">
+        <div>
+          <h2 id="rebirth-title" tabindex="-1">Rebirth</h2>
+          <p>Admit all 8 billion people to start a new run with bonuses.</p>
+        </div>
+        <div class="rebirth-balance">
+          <strong id="rebirth-points">0</strong>
+          <span class="mono">Rebirth points</span>
+        </div>
+      </header>
+      <div id="rebirth-active" class="rebirth-active" hidden>
+        <span class="mono">Current run bonus</span>
+        <h3 id="rebirth-active-name"></h3>
+        <p id="rebirth-active-desc"></p>
+      </div>
+      <section id="rebirth-offers" class="rebirth-offers" aria-labelledby="rebirth-offers-title" hidden>
+        <header class="section-head">
+          <h3 id="rebirth-offers-title" tabindex="-1">Choose a bonus for your next run</h3>
+          <p id="rebirth-reward"></p>
+        </header>
+        <div id="rebirth-cards" class="rebirth-cards" role="radiogroup" aria-labelledby="rebirth-offers-title"></div>
+        <div class="rebirth-actions">
+          <p>A new run resets your intake count, credits, and door and arrival upgrades. You keep your unspent rebirth points and permanent upgrade levels.</p>
+          <button type="button" id="rebirth-start" class="rebirth-action" disabled>Begin rebirth</button>
+        </div>
+      </section>
+      <section class="rebirth-shop" aria-labelledby="permanent-title">
+        <h3 id="permanent-title">Permanent upgrades</h3>
+        <div id="rebirth-upgrades" class="rebirth-upgrades"></div>
+      </section>
+      <p id="rebirth-notice" class="rebirth-notice" role="status"></p>
+    </section>
+    <footer>
+      <span>The motor runs for up to four hours while you’re away.</span>
+    </footer>
+  </main>
+</body>
+</html>
