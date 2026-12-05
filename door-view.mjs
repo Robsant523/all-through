@@ -1,4 +1,5 @@
-import { createCrowd, FLOOR_CAPACITY } from './crowd-physics.mjs';
+import { chamberRadius, createCrowd, FLOOR_CAPACITY, queueLayout, queuePlace } from './crowd-physics.mjs';
+import { drawTransport } from './transport-view.mjs';
 
 const WIDTH = 800;
 const HEIGHT = 520;
@@ -14,15 +15,17 @@ const SIGNAL = '#f0cc49';
 const STILL_ANGLE = Math.PI / 8;
 
 function drawStillQueue(ctx, radius, count) {
-  // Fill fixed places from the door backward. Existing dots never shift.
+  const layout = queueLayout(count, radius);
+  const size = Math.min(4.2, layout.pitch * 0.38);
+  const dot = {};
+  ctx.beginPath();
   for (let index = 0; index < count; index++) {
-    const column = Math.floor(index / 9);
-    const row = index % 9;
-    const lane = row % 2 ? -(row + 1) / 2 : row / 2;
-    const x = CENTER.x - radius - 18 - column * 13;
-    const y = CENTER.y + lane * 17 + (column % 2) * 4;
-    person(ctx, x, y, 0, 4.6, SOFT_INK);
+    queuePlace(dot, index, layout);
+    ctx.moveTo(dot.targetX + size, dot.targetY);
+    ctx.arc(dot.targetX, dot.targetY, size, 0, CIRCLE);
   }
+  ctx.fillStyle = SOFT_INK;
+  ctx.fill();
 }
 
 function segment(ctx, x1, y1, x2, y2, color, width = 1) {
@@ -71,6 +74,21 @@ function person(ctx, x, y, facing, size, color) {
   ctx.fillStyle = color;
   ctx.fill();
   circle(ctx, x + headX, y + headY, size * 0.62, INK);
+}
+
+function drawPeople(ctx, people) {
+  if (people.length < 220) {
+    for (const dot of people) person(ctx, dot.x, dot.y, dot.facing, dot.size, dot.shade);
+    return;
+  }
+  // A single canvas fill keeps thousands of small dots affordable on phones.
+  ctx.beginPath();
+  for (const dot of people) {
+    ctx.moveTo(dot.x + dot.size, dot.y);
+    ctx.arc(dot.x, dot.y, dot.size, 0, CIRCLE);
+  }
+  ctx.fillStyle = INK;
+  ctx.fill();
 }
 
 function makeFloor() {
@@ -196,7 +214,7 @@ export function createDoorView(canvas) {
     new ResizeObserver(([entry]) => { bounds = entry.contentRect; }).observe(canvas);
   }
   let lastStillFrame;
-  let wasReduced = false;
+  let lastCrowdClock = 0;
 
   function draw(state, dt = 0, reducedMotion = false) {
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
@@ -204,22 +222,22 @@ export function createDoorView(canvas) {
     const height = Math.max(1, Math.round(bounds.height * dpr));
     const angle = reducedMotion ? STILL_ANGLE : state.angle;
     const moving = !reducedMotion && Math.abs(state.speed) > 0.08 && !state.finished;
-    const radius = 120 + state.tier * 4.5;
+    const radius = chamberRadius(state.tier);
     const floorCount = Math.min(FLOOR_CAPACITY, state.waiting);
     let crowdMoved = false;
     if (!reducedMotion) {
-      if (wasReduced) crowd = createCrowd();
-      crowdMoved = crowd.update({
-        angle, radius, dt, count: floorCount, admitted: state.admitted, finished: state.finished,
-      });
+      const elapsed = Math.max(dt, state.journey.clock - lastCrowdClock);
+      crowdMoved = crowd.update(state, elapsed);
+      lastCrowdClock = state.journey.clock;
     }
-    wasReduced = reducedMotion;
 
     // Canvas state is stable once the rotor and crowd have both settled.
-    const stillFrame = !moving && crowdMoved === false
-      ? [width, height, angle, radius, floorCount, state.finished, reducedMotion].join(':')
+    const visibleCount = reducedMotion ? floorCount : crowd.waitingCount;
+    const vehiclesMoving = !reducedMotion && !state.finished && state.transport > 0;
+    const stillFrame = !moving && !vehiclesMoving && crowdMoved === false
+      ? [width, height, angle, radius, visibleCount, state.transport, state.finished, reducedMotion].join(':')
       : null;
-    if (stillFrame && lastStillFrame === stillFrame) return;
+    if (stillFrame && lastStillFrame === stillFrame) return visibleCount;
     lastStillFrame = stillFrame;
 
     if (canvas.width !== width) canvas.width = width;
@@ -231,22 +249,22 @@ export function createDoorView(canvas) {
     ctx.setTransform(scale, 0, 0, scale, (width - WIDTH * scale) / 2, (height - HEIGHT * scale) / 2);
     ctx.drawImage(floor, 0, 0, WIDTH, HEIGHT);
 
+    drawTransport(ctx, state, reducedMotion);
     drawChamber(ctx, radius, angle, moving);
     if (reducedMotion) {
       drawStillQueue(ctx, radius, floorCount);
     } else {
-      for (const pedestrian of crowd.people) {
-        person(ctx, pedestrian.x, pedestrian.y, pedestrian.facing, pedestrian.size, pedestrian.shade);
-      }
+      drawPeople(ctx, crowd.people);
     }
     drawVanes(ctx, radius, angle);
     drawStatus(ctx, moving, state.finished, reducedMotion);
+    return visibleCount;
   }
 
   function reset() {
     crowd = createCrowd();
     lastStillFrame = undefined;
-    wasReduced = false;
+    lastCrowdClock = 0;
   }
 
   return { draw, reset };

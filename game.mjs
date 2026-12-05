@@ -5,7 +5,6 @@ import {
   getTransportCost, getTransportRate, pushDoor, rebirth, tick,
 } from './simulation.mjs';
 import { createDoorView } from './door-view.mjs';
-import { FLOOR_CAPACITY } from './crowd-physics.mjs';
 import { createQueueView } from './queue-view.mjs';
 
 const get = (id) => document.getElementById(id);
@@ -13,8 +12,28 @@ const canvas = get('door');
 const pushButton = get('push');
 const view = createDoorView(canvas);
 const queueView = createQueueView();
-const storageKey = 'all-through-save-v1';
-const motionKey = 'all-through-motion-v1';
+const testing = new URL('.', import.meta.url).pathname.endsWith('/testing/');
+const scenarioSelect = get('test-run');
+const scenarios = {
+  bus: { admitted: 180, transport: 1, credits: 500, upgrades: { motor: 2 } },
+  train: { admitted: 11_000, transport: 2, credits: 60_000, upgrades: { motor: 3, chambers: 3 } },
+  plane: { admitted: 500_000, transport: 3, credits: 3_000_000, upgrades: { motor: 6, chambers: 5 } },
+};
+const requestedRun = new URL(location.href).searchParams.get('run');
+const scenario = testing && Object.hasOwn(scenarios, requestedRun) ? requestedRun : '';
+const prefix = testing ? 'all-through-testing-' : 'all-through-';
+const storageKey = prefix + (scenario ? scenario + '-' : '') + 'save-v1';
+const motionKey = prefix + 'motion-v1';
+if (testing) {
+  get('testing-tools').hidden = false;
+  scenarioSelect.value = scenario;
+  scenarioSelect.addEventListener('change', () => {
+    const url = new URL(location.href);
+    if (scenarioSelect.value) url.searchParams.set('run', scenarioSelect.value);
+    else url.searchParams.delete('run');
+    location.assign(url);
+  });
+}
 const motionSelect = get('motion');
 const deviceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let motionMode = readMotionMode();
@@ -23,7 +42,7 @@ const whole = new Intl.NumberFormat('en-US');
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const precise = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const saved = readSave();
-const state = createGame(saved?.game);
+const state = createGame(saved?.game ?? scenarios[scenario]);
 const offline = advanceOffline(state, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
 let hiddenAt = 0;
 let lastFrame = 0;
@@ -66,8 +85,8 @@ function prefersReducedMotion() {
 }
 
 function drawFloor(dt = 0) {
-  view.draw(state, dt, reducedMotion);
-  queueView.update(state.waiting, FLOOR_CAPACITY);
+  const visible = view.draw(state, dt, reducedMotion);
+  queueView.update(state.waiting, visible);
 }
 
 function applyMotionMode() {
@@ -95,13 +114,13 @@ function save() {
   }
   try {
     const {
-      admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder,
+      admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder, journey,
       rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
     } = state;
     localStorage.setItem(storageKey, JSON.stringify({
       savedAt: Date.now(),
       game: {
-        admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder,
+        admitted, credits, turns, angle, upgrades, transport, transportLevels, waiting, arrivalElapsed, arrivalRemainder, journey,
         rebirthCount, rebirthPoints, rebirthUpgrades, rebirthCard, creditsSpent,
       },
     }));
@@ -322,7 +341,7 @@ function renderInterface(now) {
   pushButton.disabled = state.finished;
   updateText(get('controls-hint'), state.finished ? 'The door is closed. Everyone is inside.' :
     reducedMotion ? 'The view is still. Tap, drag clockwise, or hold Space to push.' :
-    'Tap to push or drag the door clockwise. Hold Space to keep pushing.');
+    'Tap, drag clockwise, or hold Space. Keep turning until the riders reach the exit.');
 
   for (const { button, level, upgrade } of upgradeRows) {
     const cost = getCost(state, upgrade.id);
