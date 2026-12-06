@@ -339,7 +339,9 @@ function renderInterface(now) {
   updateText(get('notice'), now < noticeUntil ? notice : defaultNotice);
   get('done').hidden = !state.finished;
   pushButton.disabled = state.finished;
+  const aboard = state.journey.rides.reduce((sum, ride) => sum + ride.count, 0);
   updateText(get('controls-hint'), state.finished ? 'The door is closed. Everyone is inside.' :
+    !moving && aboard ? whole.format(aboard) + ' aboard. Tap Push door or hold Space to carry them to the exit.' :
     reducedMotion ? 'The view is still. Tap, drag clockwise, or hold Space to push.' :
     'Tap, drag clockwise, or hold Space. Keep turning until the riders reach the exit.');
 
