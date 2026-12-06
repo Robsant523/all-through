@@ -178,13 +178,31 @@ function restoreJourney(saved, admitted, waiting, rotation, newQueue) {
   // Everyone between them is ready to board. Both lists have bounded lengths.
   let front = admitted;
   const end = admitted + waiting;
-  if (Array.isArray(saved.rides) && saved.rides.length <= 3) {
+  if (Array.isArray(saved.rides) && saved.rides.length <= 4) {
     for (const ride of saved.rides) {
       if (!ride || ride.first !== front || !Number.isSafeInteger(ride.count) || ride.count <= 0 ||
           front + ride.count > end || !Number.isFinite(ride.start) || ride.start < 0 ||
-          ride.start > rotation + EPSILON || ride.start + RIDE_ANGLE < rotation - EPSILON ||
-          (journey.rides.length && ride.start <= journey.rides.at(-1).start)) break;
-      journey.rides.push({ first: front, count: ride.count, start: ride.start });
+          ride.start > rotation + EPSILON) break;
+      // Older saves contain compartments boarded exactly at a quarter turn.
+      const gate = ride.gate ?? ride.start;
+      const exit = ride.exit ?? ride.start + RIDE_ANGLE;
+      const capacity = ride.capacity ?? ride.count;
+      if (!Number.isFinite(gate) || gate > ride.start + EPSILON ||
+          ride.start > gate + GATE_ANGLE + EPSILON || !Number.isFinite(exit) ||
+          exit < Math.max(rotation, ride.start + RIDE_ANGLE) - EPSILON ||
+          exit > gate + GATE_ANGLE + RIDE_ANGLE + EPSILON ||
+          !Number.isSafeInteger(capacity) || capacity < ride.count ||
+          (journey.rides.length && gate <= journey.rides.at(-1).gate)) break;
+      const entries = [];
+      for (const entry of Array.isArray(ride.entries) ? ride.entries.slice(-4) : []) {
+        if (entry && Number.isSafeInteger(entry.first) && entry.first >= front &&
+            entry.first < front + ride.count && (!entries.length || entry.first > entries.at(-1).first) &&
+            Number.isFinite(entry.at) && entry.at >= 0 && entry.at <= clock + EPSILON &&
+            Number.isFinite(entry.rotation) && entry.rotation >= ride.start - EPSILON && entry.rotation <= rotation + EPSILON) {
+          entries.push({ first: entry.first, at: entry.at, rotation: entry.rotation });
+        }
+      }
+      journey.rides.push({ first: front, count: ride.count, start: ride.start, gate, capacity, exit, entries });
       front += ride.count;
     }
   }
@@ -430,13 +448,28 @@ function advanceQueue(state, seconds, rate) {
   }
 }
 
-function boardCompartment(state, rotation) {
-  const { rides, approach } = state.journey;
-  const lastRide = rides.at(-1);
-  const first = lastRide ? lastRide.first + lastRide.count : state.admitted;
+// The left opening always overlaps a compartment, even when the rotor is still.
+// Only the compartment currently at the entrance can accept new arrivals.
+function boardCompartment(state, gate, rotation) {
+  const { rides, approach, clock } = state.journey;
+  const last = rides.at(-1);
+  let ride = last && Math.abs(last.gate - gate) < EPSILON ? last : null;
+  const first = last ? last.first + last.count : state.admitted;
   const readyEnd = approach[0]?.first ?? state.admitted + state.waiting;
-  const count = Math.min(readyEnd - first, compartmentCapacity(state));
-  if (count > 0) rides.push({ first, count, start: rotation });
+  const capacity = ride?.capacity ?? compartmentCapacity(state);
+  const space = capacity - (ride?.count ?? 0);
+  const count = Math.min(readyEnd - first, space);
+  if (count <= 0) return space;
+  if (!ride) {
+    ride = { first, count: 0, start: rotation, gate, capacity, entries: [] };
+    rides.push(ride);
+  }
+  ride.count += count;
+  ride.exit = rotation + RIDE_ANGLE;
+  // Settled riders use their seat positions. Only recent entries need a walking clock.
+  ride.entries = ride.entries.filter(entry => entry.at > clock - 2);
+  ride.entries.push({ first, at: clock, rotation });
+  return space - count;
 }
 
 function finishRide(state, earnings) {
@@ -477,33 +510,45 @@ export function tick(state, seconds) {
   const coastTime = handSpeed > MIN_SPEED ? Math.log(handSpeed / MIN_SPEED) / drag : 0;
   const movement = motor * seconds + handTravel(handSpeed, drag, Math.min(seconds, coastTime));
   const rotation = state.turns * FULL_TURN;
-  let gate = Math.floor((state.angle + EPSILON) / GATE_ANGLE) + 1;
-  let previousTime = 0;
-  let travel = movement;
+  // These gate distances are relative to this tick. ride.gate stays absolute
+  // across angle wraps, and works with legacy saves that tracked turns separately.
+  let nextGate = Math.floor((state.angle + EPSILON) / GATE_ANGLE) + 1;
+  let time = 0;
+  let travel = 0;
 
-  while (movement > 0) {
-    const boardAt = gate * GATE_ANGLE - state.angle;
-    const firstRide = state.journey.rides[0];
-    const exitAt = firstRide ? firstRide.start + RIDE_ANGLE - rotation : Infinity;
-    const distance = Math.min(boardAt, exitAt);
-    if (distance > movement + EPSILON) break;
-    const reached = Math.max(0, Math.min(distance, movement));
-    const time = Math.max(previousTime, Math.min(seconds, sweepTime(reached, motor, handSpeed, drag, coastTime)));
-    advanceQueue(state, time - previousTime, arrivalRate);
-    previousTime = time;
-    if (exitAt <= boardAt) {
-      finishRide(state, earnings);
-      if (state.finished) {
-        travel = reached;
-        break;
+  while (true) {
+    const gate = rotation + (nextGate - 1) * GATE_ANGLE - state.angle;
+    const space = boardCompartment(state, gate, rotation + travel);
+    if (time >= seconds) break;
+
+    const gateDistance = nextGate * GATE_ANGLE - state.angle;
+    const exitDistance = state.journey.rides.length ? state.journey.rides[0].exit - rotation : Infinity;
+    const distance = Math.min(gateDistance, exitDistance);
+    const crossing = movement > 0 && distance <= movement + EPSILON;
+    const crossingTime = crossing
+      ? Math.max(time, Math.min(seconds, sweepTime(Math.min(distance, movement), motor, handSpeed, drag, coastTime)))
+      : Infinity;
+    let readyTime = Infinity;
+    if (space > 0) {
+      const group = state.journey.approach[0];
+      if (group) readyTime = time + (group.at + APPROACH_SECONDS - state.journey.clock);
+      else if (state.admitted + state.waiting < GOAL) readyTime = time + 1 - state.arrivalElapsed + APPROACH_SECONDS;
+    }
+    const nextTime = Math.min(seconds, crossingTime, readyTime);
+    advanceQueue(state, nextTime - time, arrivalRate);
+    time = nextTime;
+    if (crossingTime <= time) {
+      travel = Math.max(travel, Math.min(distance, movement));
+      if (exitDistance <= gateDistance) {
+        finishRide(state, earnings);
+        if (state.finished) break;
       }
+      if (gateDistance <= exitDistance) nextGate++;
     } else {
-      boardCompartment(state, rotation + reached);
-      gate++;
+      travel = motor * time + handTravel(handSpeed, drag, Math.min(time, coastTime));
     }
   }
 
-  if (!state.finished) advanceQueue(state, seconds - previousTime, arrivalRate);
   state.angle = (state.angle + travel) % FULL_TURN;
   state.turns += travel / FULL_TURN;
   state.speed = state.finished ? 0 : motor + (seconds < coastTime ? handSpeed * Math.exp(-drag * seconds) : 0);

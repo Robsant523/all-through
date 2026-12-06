@@ -28,6 +28,26 @@ function drawStillQueue(ctx, radius, count) {
   ctx.fill();
 }
 
+function drawStillRiders(ctx, radius, count) {
+  if (!count) return;
+  // Keep the loading bay in one place. Filling seats never animates the wheel.
+  const pitch = Math.min(11, Math.sqrt(4500 / count));
+  const center = STILL_ANGLE + 1.5 * SECTOR;
+  ctx.beginPath();
+  let seated = 0;
+  for (let r = radius * 0.88; seated < count; r -= pitch) {
+    const seats = Math.max(1, Math.floor(1.27 * r / pitch));
+    for (let seat = 0; seat < seats && seated < count; seat++, seated++) {
+      const lane = seat % 2 ? -(seat + 1) / 2 : seat / 2;
+      const point = plot(r, center + lane * pitch / r);
+      ctx.moveTo(point.x + pitch * 0.37, point.y);
+      ctx.arc(point.x, point.y, pitch * 0.37, 0, CIRCLE);
+    }
+  }
+  ctx.fillStyle = INK;
+  ctx.fill();
+}
+
 function segment(ctx, x1, y1, x2, y2, color, width = 1) {
   ctx.beginPath();
   ctx.moveTo(x1, y1);
@@ -233,9 +253,12 @@ export function createDoorView(canvas) {
 
     // Canvas state is stable once the rotor and crowd have both settled.
     const visibleCount = reducedMotion ? floorCount : crowd.waitingCount;
+    const stillRiders = reducedMotion
+      ? Math.min(floorCount, state.journey.rides.reduce((sum, ride) => sum + ride.count, 0))
+      : 0;
     const vehiclesMoving = !reducedMotion && !state.finished && state.transport > 0;
     const stillFrame = !moving && !vehiclesMoving && crowdMoved === false
-      ? [width, height, angle, radius, visibleCount, state.transport, state.finished, reducedMotion].join(':')
+      ? [width, height, angle, radius, visibleCount, stillRiders, state.transport, state.finished, reducedMotion].join(':')
       : null;
     if (stillFrame && lastStillFrame === stillFrame) return visibleCount;
     lastStillFrame = stillFrame;
@@ -252,7 +275,8 @@ export function createDoorView(canvas) {
     drawTransport(ctx, state, reducedMotion);
     drawChamber(ctx, radius, angle, moving);
     if (reducedMotion) {
-      drawStillQueue(ctx, radius, floorCount);
+      drawStillQueue(ctx, radius, floorCount - stillRiders);
+      drawStillRiders(ctx, radius, stillRiders);
     } else {
       drawPeople(ctx, crowd.people);
     }

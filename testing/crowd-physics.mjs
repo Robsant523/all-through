@@ -1,4 +1,4 @@
-import { APPROACH_SECONDS, RIDE_ANGLE } from './simulation.mjs';
+import { APPROACH_SECONDS } from './simulation.mjs';
 import { routeOrigin } from './transport-view.mjs';
 
 export const FLOOR_CAPACITY = 3000;
@@ -6,6 +6,11 @@ const HALL_CAPACITY = FLOOR_CAPACITY;
 const X = 400;
 const Y = 260;
 const TURN = 2 * Math.PI;
+const SECTOR = TURN / 4;
+const WALK_SPEED = 155;
+// A departing cohort can occupy the whole floor budget in one gate.
+// Keep this many places available to show the queue advancing behind it.
+const ENTRANCE_RESERVE = FLOOR_CAPACITY / 4;
 const ROUTES = ['walk-ins', 'buses', 'trains', 'planes'];
 const SHADES = ['#252722', '#686b60', '#4a4d42'];
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -15,21 +20,33 @@ export function chamberRadius(tier) {
   return 120 + tier * 4.5;
 }
 
+// Columns widen from the single-file nose of the queue toward the street.
+function queueColumn(index, firstRows, wideColumns, maxRows) {
+  const taperCount = wideColumns * (firstRows + wideColumns - 1);
+  if (index >= taperCount) return wideColumns + Math.floor((index - taperCount) / maxRows);
+  const side = (firstRows - 1) / 2;
+  return Math.floor(Math.sqrt(side * side + index) - side);
+}
+
 export function queueLayout(count, radius) {
   const pitch = clamp(Math.sqrt(20_000 / Math.max(1, count)), 1.9, 11);
-  const rows = Math.floor(145 / pitch);
-  const cols = Math.max(1, Math.ceil(count / rows));
-  const front = X - radius - 10;
-  return { pitch, rows, cols, front, depth: Math.min(pitch, (front - 113) / cols) };
+  const firstRows = 1 + 2 * Math.floor(7 / pitch);
+  const maxRows = 1 + 2 * Math.floor(83 / pitch);
+  const wideColumns = (maxRows - firstRows) / 2;
+  const last = queueColumn(Math.max(0, count - 1), firstRows, wideColumns, maxRows);
+  const front = X - radius - 7;
+  return { pitch, front, firstRows, maxRows, wideColumns, depth: Math.min(pitch, (front - 113) / Math.max(1, last)) };
 }
 
 export function queuePlace(person, index, layout) {
-  const row = index % layout.rows;
-  const column = Math.floor(index / layout.rows);
+  const { firstRows, wideColumns, maxRows } = layout;
+  const column = queueColumn(index, firstRows, wideColumns, maxRows);
+  const taper = Math.min(column, wideColumns);
+  const first = taper * (firstRows + taper - 1) + (column - taper) * maxRows;
+  const row = index - first;
   const lane = row % 2 ? -(row + 1) / 2 : row / 2;
-  const spread = 0.84 + 0.5 * column / layout.cols;
   person.targetX = layout.front - column * layout.depth;
-  person.targetY = Y + 18 + lane * layout.pitch * spread;
+  person.targetY = Y + 8 + lane * layout.pitch;
 }
 
 function groupOf(id, groups) {
@@ -93,9 +110,9 @@ function newPerson(id, group) {
   return person;
 }
 
-function board(person, ride, radius) {
+function board(person, ride, radius, now) {
   const index = (person.id - ride.first) % FLOOR_CAPACITY;
-  const seats = Math.min(FLOOR_CAPACITY, ride.count);
+  const seats = Math.min(FLOOR_CAPACITY, ride.capacity);
   // Each concentric row holds seats in proportion to its arc length.
   // This leaves similar clearance between neighbours at the hub and the rim.
   const inner = 0.32;
@@ -112,42 +129,65 @@ function board(person, ride, radius) {
   const row = (ring + 0.5) / rows;
 
   person.phase = 'door';
-  person.start = ride.start;
+  const entry = ride.entries.findLast(item => item.first <= person.id);
+  person.boardedAt = entry?.at ?? now - 5;
+  person.boardedRotation = entry?.rotation ?? ride.start;
+  person.gate = ride.gate;
+  person.ride = ride;
   person.fromX = person.x;
   person.fromY = person.y;
-  // The entrance is just behind the leading blade. Approach outside the
-  // housing until the dot is aligned with the open mouth of its compartment.
-  person.entryOffset = -0.12 - column * 0.26;
-  person.entryRadius = (radius + 10) / Math.cos(person.entryOffset);
-  person.mouthY = Y - person.entryRadius * Math.sin(person.entryOffset);
-  person.mouthX = X - radius - 10;
-  person.lead = Math.min(0.9, Math.hypot(person.x - person.mouthX, person.y - person.mouthY) / 185);
+  const openingPhase = person.boardedRotation - person.gate;
+  person.entryBearing = mouthBearing(openingPhase, column);
+  person.entryDistance = (radius + 7) / Math.cos(person.entryBearing);
+  person.mouthX = X - radius - 7;
+  person.mouthY = Y - person.entryDistance * Math.sin(person.entryBearing);
+  person.lead = Math.hypot(person.fromX - person.mouthX, person.fromY - person.mouthY);
   person.track = edge + rowDepth * 0.5;
   person.seatOffset = -1.40 + column * 1.25;
-  person.exitOffset = -0.34 + column * 0.35;
+  person.column = column;
   person.exitClearance = 9 + row * 7;
   const arcSpacing = person.track * 1.25 / (end - first);
   person.seatSize = Math.min(4.2, 0.43 * radius * Math.min(rowDepth, arcSpacing));
 }
 
-function ridePosition(person, progress, radius) {
-  if (progress < person.lead) {
-    const t = Math.max(0, progress / person.lead);
-    person.x = lerp(person.fromX, person.mouthX, t);
-    person.y = lerp(person.fromY, person.mouthY, t);
+// Choose a lane inside both the housing aperture and the rotating compartment.
+function mouthBearing(phase, column) {
+  const low = Math.max(-0.49, phase - SECTOR + 0.10);
+  const high = Math.min(0.49, phase - 0.10);
+  return lerp(low, high, 0.2 + 0.6 * column);
+}
+
+function ridePosition(person, rotation, clock, radius) {
+  const phase = rotation - person.gate;
+  const sweep = Math.max(0, rotation - person.boardedRotation);
+  const age = Math.max(0, clock - person.boardedAt);
+  const track = radius * person.track;
+  const inward = person.entryDistance - track;
+  const pathLength = person.lead + inward;
+  // People walk under their own power. A moving vane also guides them into
+  // their compartment before it leaves the opening.
+  const walked = Math.max(age * WALK_SPEED, sweep / 0.68 * pathLength);
+  if (walked < person.lead) {
+    const step = walked / person.lead;
+    person.x = lerp(person.fromX, person.mouthX, step);
+    person.y = lerp(person.fromY, person.mouthY, step);
     return;
   }
 
-  const travel = progress - person.lead;
-  const remaining = RIDE_ANGLE - progress;
-  // These offsets are inside the same pair of vanes for the entire crossing.
-  let offset = lerp(person.entryOffset - person.lead, person.seatOffset, Math.min(1, travel / 1.4));
-  const exitBlend = clamp(1 - remaining / 0.85, 0, 1);
-  offset = lerp(offset, person.exitOffset, exitBlend);
-  const bearing = Math.PI + progress + offset;
-  const track = radius * person.track;
-  const entering = lerp(person.entryRadius, track, Math.min(1, travel / 0.65));
-  const distance = lerp(entering, radius + person.exitClearance, exitBlend);
+  const entering = clamp((walked - person.lead) / inward, 0, 1);
+  const laneOffset = clamp(person.entryBearing - phase, -SECTOR + 0.10, -0.10);
+  // Move inward through the mouth first, then fan out between the vanes.
+  const seating = clamp((entering - 0.26) / 0.74, 0, 1);
+  const offset = lerp(laneOffset, person.seatOffset, seating);
+  const leaving = clamp(1 - (person.ride.exit - rotation) / 0.78, 0, 1);
+  let finalOffset = offset;
+  if (leaving > 0) {
+    const exitPhase = person.ride.exit - person.gate - Math.PI;
+    const exitOffset = mouthBearing(exitPhase, person.column) - exitPhase;
+    finalOffset = lerp(offset, exitOffset, leaving);
+  }
+  const bearing = Math.PI + phase + finalOffset;
+  const distance = lerp(lerp(person.entryDistance, track, entering), radius + person.exitClearance, leaving);
   person.x = X + distance * Math.cos(bearing);
   person.y = Y + distance * Math.sin(bearing);
 }
@@ -170,6 +210,7 @@ export function createCrowd() {
     let changed = false;
 
     let retained = 0;
+    let queued = 0;
     waitingCount = 0;
     for (const person of people) {
       if (person.id < state.admitted && person.phase !== 'hall') {
@@ -177,12 +218,15 @@ export function createCrowd() {
         if (person.phase !== 'door') continue;
         // Finish the same path at the right aperture, including the last
         // sub-frame of rotation, before the pedestrian walks into the hall.
-        ridePosition(person, RIDE_ANGLE, radius);
+        ridePosition(person, person.ride.exit, clock, radius);
         person.phase = 'hall';
       }
       if (person.phase === 'hall') {
         if (person.x >= 762) { changed = true; continue; }
       } else {
+        const ride = person.phase === 'queue' ? groupOf(person.id, rides) : null;
+        if (ride) board(person, ride, radius, clock);
+        if (person.phase === 'queue') queued++;
         waitingCount++;
       }
       people[retained++] = person;
@@ -194,13 +238,17 @@ export function createCrowd() {
     // Offscreen passengers already in a compartment remain offscreen.
     // A restored snapshot may include a real ride that started before loading.
     const first = Math.max(lastId + 1, initial ? state.admitted : nextInLine);
-    for (let id = first; id < end && waitingCount < target; id++) {
+    const queueTarget = Math.min(end - nextInLine, ENTRANCE_RESERVE);
+    for (let id = first; id < end && (waitingCount < target || (id >= nextInLine && queued < queueTarget)); id++) {
       const person = newPerson(id, groupOf(id, approach));
       queuePlace(person, Math.max(0, id - nextInLine) % FLOOR_CAPACITY, layout);
       if (person.at === undefined) {
         person.x = initial ? person.targetX : 112;
         person.y = person.targetY;
       }
+      const ride = initial ? groupOf(id, rides) : null;
+      if (ride) board(person, ride, radius, clock);
+      else queued++;
       people.push(person);
       lastId = id;
       waitingCount++;
@@ -216,10 +264,8 @@ export function createCrowd() {
       if (person.phase === 'hall') {
         moveToward(person, 767, person.hallY, dt * 100);
       } else {
-        const ride = person.phase === 'door' ? null : groupOf(person.id, rides);
-        if (ride) board(person, ride, radius);
         if (person.phase === 'door') {
-          ridePosition(person, clamp(rotation - person.start, 0, RIDE_ANGLE), radius);
+          ridePosition(person, rotation, clock, radius);
           person.size = Math.min(size, person.seatSize);
         } else {
           person.size = size;
@@ -230,9 +276,9 @@ export function createCrowd() {
             const targetX = lerp(person.sourceX, person.targetX, walk);
             const targetY = lerp(person.sourceY, person.targetY, walk);
             // Queue places may move forward as an earlier group boards.
-            moveToward(person, targetX, targetY, dt === 0 ? Infinity : dt * 155);
+            moveToward(person, targetX, targetY, dt === 0 ? Infinity : dt * WALK_SPEED);
           } else {
-            moveToward(person, person.targetX, person.targetY, dt * 155);
+            moveToward(person, person.targetX, person.targetY, dt * WALK_SPEED);
           }
         }
       }
